@@ -116,6 +116,41 @@ export const updateRentedCheque = (propId, chequeId, data) =>
 export const deleteRentedCheque = (propId, chequeId) =>
   deleteDoc(doc(db, 'property_rented', propId, 'cheques', chequeId))
 
+// ── Rented property documents (sub-collection) ────────────────────────────────
+export const addRentedDocument = (propId, data) =>
+  addDoc(collection(db, 'property_rented', propId, 'documents'), { ...data, createdAt: serverTimestamp() })
+export const deleteRentedDocument = (propId, docId) =>
+  deleteDoc(doc(db, 'property_rented', propId, 'documents', docId))
+// Delete cheque Firestore record only (no bank reversal) — used for archiving
+export const deleteRentedChequeRecord = (propId, chequeId) =>
+  deleteDoc(doc(db, 'property_rented', propId, 'cheques', chequeId))
+
+// ── Rented contract history (archive of past rental periods) ──────────────────
+export const addRentedContractHistory = (propId, data) =>
+  addDoc(collection(db, 'property_rented', propId, 'contract_history'), { ...data, archivedAt: serverTimestamp() })
+export const addRentedContractHistoryDocument = (propId, historyId, data) =>
+  addDoc(collection(db, 'property_rented', propId, 'contract_history', historyId, 'documents'), { ...data, createdAt: serverTimestamp() })
+
+// ── Owned property documents (sub-collection) ─────────────────────────────────
+export const addOwnedDocument = (propId, data) =>
+  addDoc(collection(db, 'property_owned', propId, 'documents'), { ...data, createdAt: serverTimestamp() })
+export const deleteOwnedDocument = (propId, docId) =>
+  deleteDoc(doc(db, 'property_owned', propId, 'documents', docId))
+// Delete cheque Firestore record only (no bank reversal) — used for tenant archiving
+export const deleteOwnedChequeRecord = (propId, chequeId) =>
+  deleteDoc(doc(db, 'property_owned', propId, 'cheques', chequeId))
+
+// ── Owned tenant history documents (per-entry sub-collection) ─────────────────
+export const addOwnedHistoryDocument = (propId, historyId, data) =>
+  addDoc(collection(db, 'property_owned', propId, 'tenant_history', historyId, 'documents'), { ...data, createdAt: serverTimestamp() })
+export const deleteOwnedHistoryDocument = (propId, historyId, docId) =>
+  deleteDoc(doc(db, 'property_owned', propId, 'tenant_history', historyId, 'documents', docId))
+
+// ── Contacts (shared between Lending & Borrowing) ────────────────────────────
+export const addContact = (data) => addDoc(col('contacts'), { ...data, createdAt: serverTimestamp() })
+export const updateContact = (id, data) => updateDoc(ref('contacts', id), data)
+export const deleteContact = (id) => deleteDoc(ref('contacts', id))
+
 // ── Lending ───────────────────────────────────────────────────────────────────
 export const listLending = () => getDocs(query(col('lending'), orderBy('createdAt', 'desc')))
 export const addLending = (data) => addDoc(col('lending'), { ...data, createdAt: serverTimestamp() })

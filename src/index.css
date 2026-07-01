@@ -1,110 +1,120 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
 /* ── Design Tokens ────────────────────────────────────────────────────────── */
 
 :root {
   /* Backgrounds */
-  --bg:         #F5F5FA;
+  --bg:         #F4F5F6;
   --surface:    #FFFFFF;
-  --surface-2:  #F0F0F6;
-  --surface-3:  #EAEAF2;
-  --sidebar-bg: #0D0D12;
+  --surface-2:  #F0F1F4;
+  --surface-3:  #F1F2F5;
+  --sidebar-bg: #F4F5F6;
 
   /* Borders */
-  --border:        #E2E2EC;
-  --border-strong: #C0C0D0;
-  --card-border:   transparent;
+  --border:        #E2E8F0;
+  --border-strong: #C8CAD4;
+  --card-border:   #E2E8F0;
 
   /* Typography */
-  --text-1:   #0C0C14;
-  --text-2:   #696978;
-  --text-3:   #9898A8;
+  --text-1:   #15171C;
+  --text-2:   #6b7280;
+  --text-3:   #9aa1ab;
   --text-inv: #FFFFFF;
 
-  /* Accent — Electric Blue */
-  --accent:       #0062FF;
-  --accent-hover: #004EE0;
-  --accent-light: #EBF0FF;
-  --accent-text:  #0050D4;
+  /* Label — uppercase caps text */
+  --label:    #8A909A;
 
-  /* Brand — gradient identity (icon tiles, hero accents) */
-  --brand-gradient: linear-gradient(135deg, #0062FF 0%, #0EA5E9 100%);
-  --brand-glow:     0 4px 12px rgba(0, 98, 255, 0.28);
+  /* Row separator */
+  --rowline:  #F2F3F5;
+
+  /* Accent — Indigo Blue */
+  --accent:       #5B6CFF;
+  --accent-hover: #4A5AEE;
+  --accent-light: #EEF0FF;
+  --accent-text:  #5B6CFF;
+
+  /* Brand — gradient (Ask AI, avatar) */
+  --brand-gradient: linear-gradient(135deg, #5B6CFF 0%, #6F53FF 100%);
+  --brand-glow:     0 4px 12px rgba(91, 108, 255, 0.28);
 
   /* Status */
-  --success:        #16A34A;
-  --success-bg:     #F0FDF4;
-  --success-border: #BBF7D0;
-  --warning:        #D97706;
-  --warning-bg:     #FFFBEB;
-  --warning-border: #FDE68A;
-  --danger:         #DC2626;
-  --danger-bg:      #FEF2F2;
-  --danger-border:  #FECACA;
-  --info:           #0284C7;
-  --info-bg:        #F0F9FF;
-  --info-border:    #BAE6FD;
+  --success:        #16A663;
+  --success-bg:     #E9F7EF;
+  --success-border: #B8E8CE;
+  --warning:        #F08C2E;
+  --warning-bg:     #FFF4E8;
+  --warning-border: #FBE2C4;
+  --danger:         #E05656;
+  --danger-bg:      #FDECEC;
+  --danger-border:  #F8C4C4;
+  --info:           #2F8AF5;
+  --info-bg:        #EAF3FF;
+  --info-border:    #BAD6FC;
 
   /* Elevation shadows */
   --shadow-xs:   0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sm:   0 1px 4px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md:   0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
-  --shadow-lg:   0 8px 24px rgba(0, 0, 0, 0.10), 0 4px 8px rgba(0, 0, 0, 0.04);
-  --shadow-xl:   0 20px 48px rgba(0, 0, 0, 0.12), 0 8px 16px rgba(0, 0, 0, 0.06);
-  --shadow-card: 0 2px 12px rgba(10, 10, 30, 0.09), 0 1px 3px rgba(10, 10, 30, 0.05);
+  --shadow-sm:   0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-md:   0 4px 16px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.03);
+  --shadow-lg:   0 8px 32px rgba(0, 0, 0, 0.08), 0 4px 8px rgba(0, 0, 0, 0.03);
+  --shadow-xl:   0 20px 60px rgba(0, 0, 0, 0.10), 0 8px 16px rgba(0, 0, 0, 0.04);
+  --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.02);
 
   /* Radius */
   --radius-sm:   6px;
   --radius-md:   10px;
-  --radius-lg:   14px;
-  --radius-xl:   18px;
-  --radius-2xl:  24px;
+  --radius-lg:   16px;
+  --radius-xl:   20px;
+  --radius-2xl:  28px;
   --radius-full: 9999px;
 }
 
 .dark {
-  --bg:         #09090B;
-  --surface:    #111115;
-  --surface-2:  #17171C;
-  --surface-3:  #1F1F26;
-  --sidebar-bg: #0D0D12;   /* darker than content bg — creates depth */
+  --bg:         #0F1013;
+  --surface:    #17181C;
+  --surface-2:  #24262C;
+  --surface-3:  #24262C;
+  --sidebar-bg: #0F1013;
 
-  --border:        #26262E;
-  --border-strong: #38383E;
-  --card-border:   #26262E;
+  --border:        #2A2D34;
+  --border-strong: #3A3D46;
+  --card-border:   #2A2D34;
 
-  --text-1:   #F2F2F8;
-  --text-2:   #96969E;
-  --text-3:   #66666A;
+  --text-1:   #F2F4F7;
+  --text-2:   #9aa1ab;
+  --text-3:   #9298a3;
   --text-inv: #FFFFFF;
 
-  --accent:       #4C9EFF;
-  --accent-hover: #6AB4FF;
-  --accent-light: rgba(76, 158, 255, 0.12);
-  --accent-text:  #6AB4FF;
+  --label:    #8b929d;
+  --rowline:  #23252B;
 
-  --brand-gradient: linear-gradient(135deg, #2F7BFF 0%, #38BDF8 100%);
-  --brand-glow:     0 4px 14px rgba(47, 123, 255, 0.40);
+  --accent:       #7B8CFF;
+  --accent-hover: #8A99FF;
+  --accent-light: rgba(91, 108, 255, 0.14);
+  --accent-text:  #7B8CFF;
+
+  --brand-gradient: linear-gradient(135deg, #6B7CFF 0%, #7B63FF 100%);
+  --brand-glow:     0 4px 14px rgba(91, 108, 255, 0.36);
 
   --success:        #22C55E;
-  --success-bg:     rgba(34, 197, 94, 0.10);
-  --success-border: rgba(34, 197, 94, 0.20);
+  --success-bg:     rgba(34, 197, 94, 0.12);
+  --success-border: rgba(34, 197, 94, 0.22);
   --warning:        #F59E0B;
-  --warning-bg:     rgba(245, 158, 11, 0.10);
-  --warning-border: rgba(245, 158, 11, 0.20);
+  --warning-bg:     rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.22);
   --danger:         #F87171;
-  --danger-bg:      rgba(248, 113, 113, 0.10);
-  --danger-border:  rgba(248, 113, 113, 0.20);
-  --info:           #38BDF8;
-  --info-bg:        rgba(56, 189, 248, 0.10);
-  --info-border:    rgba(56, 189, 248, 0.20);
+  --danger-bg:      rgba(248, 113, 113, 0.12);
+  --danger-border:  rgba(248, 113, 113, 0.22);
+  --info:           #60A5FA;
+  --info-bg:        rgba(96, 165, 250, 0.12);
+  --info-border:    rgba(96, 165, 250, 0.22);
 
   --shadow-xs:   0 1px 2px rgba(0, 0, 0, 0.30);
   --shadow-sm:   0 2px 4px rgba(0, 0, 0, 0.40);
   --shadow-md:   0 4px 12px rgba(0, 0, 0, 0.50);
   --shadow-lg:   0 8px 24px rgba(0, 0, 0, 0.60);
   --shadow-xl:   0 16px 40px rgba(0, 0, 0, 0.70);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.40);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.40);
 }
 
 /* ── Base reset ───────────────────────────────────────────────────────────── */
@@ -122,7 +132,7 @@ html {
 
 body {
   margin: 0;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background-color: var(--bg);
   color: var(--text-1);
   line-height: 1.5;
@@ -138,7 +148,7 @@ body {
 /* ── Typography ───────────────────────────────────────────────────────────── */
 
 h1, h2, h3, h4, h5, h6 {
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
   color: var(--text-1);
   margin: 0;
@@ -146,7 +156,6 @@ h1, h2, h3, h4, h5, h6 {
 
 p { margin: 0; }
 
-/* Prevent iOS zoom on inputs */
 input, select, textarea {
   font-size: 16px;
   font-family: inherit;
@@ -170,13 +179,12 @@ input, select, textarea {
 
 .section-label {
   font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-weight: 700;
+  letter-spacing: 0.10em;
   text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--label);
 }
 
-/* iOS-style segment control */
 .segment-control {
   background: var(--surface-2);
   border-radius: var(--radius-md);
@@ -187,10 +195,10 @@ input, select, textarea {
 
 .sidebar {
   background: var(--sidebar-bg);
-  border-right: 1px solid var(--border);
-  box-shadow: 1px 0 8px rgba(0, 0, 0, 0.04);
-  --sidebar-active-bg: rgba(0, 98, 255, 0.20);
 }
+
+.scrollbar-none::-webkit-scrollbar { display: none; }
+.scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
 
 .bottom-nav {
   background: color-mix(in srgb, var(--surface) 88%, transparent);
@@ -219,16 +227,14 @@ input, select, textarea {
 .pt-safe { padding-top: env(safe-area-inset-top, 0px); }
 
 /* ── Date inputs ──────────────────────────────────────────────────────────── */
-/* iOS Safari renders <input type="date"> values larger, centred and with a top
-   margin, which breaks alignment inside our fields. Normalize it to match the
-   other text inputs (text-sm, left-aligned, vertically centred). */
+
 input[type="date"] {
   -webkit-appearance: none;
   appearance: none;
 }
 input[type="date"]::-webkit-date-and-time-value {
   text-align: left;
-  font-size: 0.875rem;   /* text-sm */
+  font-size: 0.875rem;
   margin: 0;
 }
 input[type="date"]::-webkit-datetime-edit {
@@ -267,9 +273,15 @@ input[type="date"]::-webkit-datetime-edit {
   to   { transform: translateX(0); }
 }
 
-.animate-fade-in       { animation: fadeIn 200ms ease forwards; }
-.animate-slide-up      { animation: slideUp 280ms cubic-bezier(0.32, 0.72, 0, 1) forwards; }
-.animate-slide-down    { animation: slideDown 180ms ease forwards; }
+@keyframes dirhamPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50%       { transform: scale(1.7); opacity: 0; }
+}
+
+.animate-fade-in        { animation: fadeIn 200ms ease forwards; }
+.animate-slide-up       { animation: slideUp 280ms cubic-bezier(0.32, 0.72, 0, 1) forwards; }
+.animate-slide-down     { animation: slideDown 180ms ease forwards; }
 .animate-slide-in-right { animation: slideInRight 280ms cubic-bezier(0.32, 0.72, 0, 1) forwards; }
-.animate-pulse-dot     { animation: pulseDot 2s ease-in-out infinite; }
-.animate-spin          { animation: spin 700ms linear infinite; }
+.animate-pulse-dot      { animation: pulseDot 2s ease-in-out infinite; }
+.animate-spin           { animation: spin 700ms linear infinite; }
+.animate-dirham-pulse   { animation: dirhamPulse 1.8s ease-out infinite; }

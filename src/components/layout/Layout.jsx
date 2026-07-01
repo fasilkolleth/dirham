@@ -8,7 +8,7 @@ export function Layout({ children, className }) {
       <div className="hidden md:block">
         <Sidebar />
       </div>
-      <main className="md:ml-[248px] pb-[calc(68px+env(safe-area-inset-bottom,0px))] md:pb-0 min-h-dvh">
+      <main className="md:ml-[228px] pb-[calc(68px+env(safe-area-inset-bottom,0px))] md:pb-0 min-h-dvh">
         {children}
       </main>
       <div className="md:hidden">

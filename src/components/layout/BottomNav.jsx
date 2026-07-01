@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, PiggyBank, Building2, BarChart3, Settings } from 'lucide-react'
+import { LayoutDashboard, PiggyBank, Building2, BarChart3 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 
 const tabs = [
@@ -7,7 +7,6 @@ const tabs = [
   { to: '/budget',     icon: PiggyBank,        label: 'Budget' },
   { to: '/properties', icon: Building2,        label: 'Properties' },
   { to: '/trackers',   icon: BarChart3,        label: 'Trackers' },
-  { to: '/settings',   icon: Settings,         label: 'Settings' },
 ]
 
 export function BottomNav() {
@@ -19,28 +18,25 @@ export function BottomNav() {
             key={to}
             to={to}
             end={to === '/'}
-            className="flex-1 flex flex-col items-center justify-center gap-0.5"
+            className="flex-1 flex flex-col items-center justify-center gap-[3px]"
           >
             {({ isActive }) => (
               <>
-                <div
-                  className={cn(
-                    'flex items-center justify-center w-11 h-7 rounded-full transition-all duration-200',
-                    isActive ? 'bg-[var(--accent-light)]' : ''
-                  )}
-                >
+                <div className={cn(
+                  'flex items-center justify-center w-[46px] h-[26px] rounded-full transition-all duration-200',
+                  isActive ? 'bg-[var(--accent-light)]' : 'bg-transparent'
+                )}>
                   <Icon
                     size={19}
-                    strokeWidth={isActive ? 2.5 : 1.8}
-                    className={isActive ? 'text-[var(--accent-text)]' : 'text-[var(--text-3)]'}
+                    strokeWidth={isActive ? 2.5 : 1.75}
+                    style={{ color: isActive ? 'var(--accent)' : 'var(--text-3)', transition: 'color 0.2s' }}
                   />
                 </div>
-                <span
-                  className={cn(
-                    'text-[9.5px] font-medium leading-none',
-                    isActive ? 'text-[var(--accent-text)]' : 'text-[var(--text-3)]'
-                  )}
-                >
+                <span style={{
+                  fontSize: 10, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.01em',
+                  color: isActive ? 'var(--accent)' : 'var(--text-3)',
+                  transition: 'color 0.2s',
+                }}>
                   {label}
                 </span>
               </>

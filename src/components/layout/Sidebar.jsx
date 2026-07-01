@@ -1,7 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { LayoutDashboard, PiggyBank, Building2, BarChart3, Settings } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
-import { LogoMark } from '@/components/shared/LogoMark'
+import { useApp } from '@/context/AppContext'
 import { cn } from '@/utils/cn'
 
 const tabs = [
@@ -9,46 +9,76 @@ const tabs = [
   { to: '/budget',     icon: PiggyBank,        label: 'Budget' },
   { to: '/properties', icon: Building2,        label: 'Properties' },
   { to: '/trackers',   icon: BarChart3,        label: 'Trackers' },
-  { to: '/settings',   icon: Settings,         label: 'Settings' },
 ]
+
+function DirhamLogoTile() {
+  return (
+    <div style={{
+      width: 34, height: 34, borderRadius: 10,
+      background: '#15171C',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      flexShrink: 0,
+    }}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <path d="M8 4 L8 20" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M8 4 C 20,4 20,20 8,20" stroke="white" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+        <line x1="4.5" y1="9"  x2="11.5" y2="9"  stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1="4.5" y1="15" x2="11.5" y2="15" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+      </svg>
+    </div>
+  )
+}
 
 export function Sidebar() {
   const { user } = useAuth()
+  const { settings } = useApp()
+  const initials = user?.displayName
+    ? user.displayName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
+    : 'U'
+  const displayName = settings.preferredName?.trim() || user?.displayName?.split(' ')[0] || 'User'
 
   return (
-    <aside className="dark sidebar fixed left-0 top-0 h-full w-[248px] flex flex-col z-40">
+    <aside className="sidebar fixed left-0 top-0 h-full w-[228px] flex flex-col z-40">
 
       {/* Logo */}
-      <div className="flex items-center gap-3 px-5 h-[64px] border-b border-[var(--border)] shrink-0">
-        <div className="shrink-0" style={{ filter: 'drop-shadow(0 2px 8px rgba(0,98,255,0.30))' }}>
-          <LogoMark size={36} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '22px 20px 18px' }}>
+        <DirhamLogoTile />
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
+          <span style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em', color: 'var(--text-1)' }}>
+            Dirham
+          </span>
+          <span style={{ fontSize: 11, color: 'var(--text-3)', fontWeight: 500 }}>
+            Personal finance
+          </span>
         </div>
-        <span className="text-[16px] font-semibold text-[var(--text-1)] tracking-tight">Dirham</span>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+      <nav style={{ flex: 1, padding: '4px 10px', display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
         {tabs.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
             end={to === '/'}
-            className={({ isActive }) =>
-              cn(
-                'relative flex items-center gap-3 px-3.5 h-11 rounded-[var(--radius-md)]',
-                'text-[14px] font-medium transition-all duration-150',
-                isActive
-                  ? 'bg-[var(--sidebar-active-bg)] text-[var(--accent-text)]'
-                  : 'text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)]'
-              )
-            }
+            className={({ isActive }) => cn(
+              'flex items-center gap-[11px] px-3.5 rounded-[11px] text-[13.5px] font-semibold transition-all duration-150',
+              'h-[42px] cursor-pointer select-none',
+              isActive
+                ? 'text-[var(--text-1)]'
+                : 'text-[var(--text-2)] hover:bg-[var(--surface)]'
+            )}
+            style={({ isActive }) => isActive ? {
+              background: 'var(--surface)',
+              boxShadow: '0 4px 16px rgba(0,0,0,0.06)',
+            } : {}}
           >
             {({ isActive }) => (
               <>
-                {isActive && (
-                  <span className="absolute left-0 inset-y-2.5 w-[3px] rounded-r-full bg-[var(--accent)]" />
-                )}
-                <Icon size={19} strokeWidth={isActive ? 2.4 : 1.9} className="shrink-0" />
+                <Icon
+                  size={17}
+                  strokeWidth={isActive ? 2.5 : 1.8}
+                  style={{ color: isActive ? 'var(--accent)' : 'var(--text-3)', flexShrink: 0 }}
+                />
                 {label}
               </>
             )}
@@ -56,24 +86,47 @@ export function Sidebar() {
         ))}
       </nav>
 
-      {/* User */}
+      {/* User footer */}
       {user && (
-        <div className="px-2 pb-4 pt-3 border-t border-[var(--border)] shrink-0">
-          <div className="flex items-center gap-3 px-2 py-2 rounded-[var(--radius-md)] hover:bg-[var(--surface-2)] transition-colors cursor-default">
+        <div style={{ padding: '10px 10px 14px', borderTop: '1px solid var(--border)' }}>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 11,
+            padding: '10px 12px', borderRadius: 12,
+            background: 'var(--surface)',
+            boxShadow: '0 4px 16px rgba(0,0,0,0.04)',
+          }}>
             {user.photoURL ? (
-              <img src={user.photoURL} className="w-7 h-7 rounded-full shrink-0 ring-1 ring-[var(--border)]" alt="" />
+              <img
+                src={user.photoURL}
+                style={{ width: 34, height: 34, borderRadius: '50%', flexShrink: 0, objectFit: 'cover' }}
+                alt=""
+              />
             ) : (
-              <div
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                style={{ background: 'linear-gradient(135deg, #0062FF 0%, #7C3AED 100%)' }}
-              >
-                {user.displayName?.[0] || 'U'}
+              <div style={{
+                width: 34, height: 34, borderRadius: '50%',
+                background: 'linear-gradient(135deg,#5B6CFF,#6F53FF)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                color: '#fff', fontWeight: 700, fontSize: 14, flexShrink: 0,
+              }}>
+                {initials}
               </div>
             )}
-            <div className="flex-1 min-w-0">
-              <p className="text-[12px] font-semibold text-[var(--text-1)] truncate leading-tight">{user.displayName}</p>
-              <p className="text-[11px] text-[var(--text-3)] truncate leading-tight mt-0.5">{user.email}</p>
+            <div style={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}>
+              <div style={{
+                fontSize: 13, fontWeight: 700, color: 'var(--text-1)',
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}>
+                {displayName}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Pro plan</div>
             </div>
+            <NavLink
+              to="/settings"
+              style={{ color: 'var(--text-3)', flexShrink: 0, lineHeight: 0 }}
+              title="Settings"
+            >
+              <Settings size={15} strokeWidth={1.8} />
+            </NavLink>
           </div>
         </div>
       )}

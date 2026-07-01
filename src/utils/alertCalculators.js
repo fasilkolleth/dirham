@@ -1,5 +1,5 @@
 import { daysUntil } from './dateHelpers.js'
-import { formatCurrency } from './currencyFormatter.js'
+import { formatCurrencyInt } from './currencyFormatter.js'
 
 export const calcEMIAlerts = (emis = [], warningDays = 90) => {
   return emis
@@ -61,7 +61,7 @@ export const calcEmiDueAlerts = (emis = [], warningDays = 5) => {
         type: 'emi_due',
         id: `emidue-${emi.id}`,
         title: `${emi.purpose} EMI due${days === 0 ? ' today' : ` in ${days} day${days !== 1 ? 's' : ''}`}`,
-        description: `${formatCurrency(emi.monthlyAmount, emi.currency)} — ${emi.lender}`,
+        description: `${formatCurrencyInt(emi.monthlyAmount, emi.currency)} — ${emi.lender}`,
         severity: days <= 1 ? 'high' : 'medium',
         dueDate: toKey(due),
       })
@@ -84,7 +84,7 @@ export const calcChequeAlerts = (properties = [], warningDays = 7, tone) => {
           type: 'cheque',
           id: `${prop.id}-${cheque.id}`,
           title: `Cheque due${days === 0 ? ' today' : ` in ${days} day${days !== 1 ? 's' : ''}`}`,
-          description: `${prop.buildingName || prop.name} — Cheque #${cheque.chequeNumber} — ${formatCurrency(cheque.amount, prop.currency)}`,
+          description: `${prop.buildingName || prop.name} — Cheque #${cheque.chequeNumber} — ${formatCurrencyInt(cheque.amount, prop.currency)}`,
           severity: days <= 1 ? 'high' : 'medium',
           tone,
           dueDate: cheque.dueDate,
@@ -124,7 +124,7 @@ export const calcLendingAlerts = (lendings = [], warningDays = 7) => {
           type: 'lending',
           id: l.id,
           title: `Repayment due from ${l.borrowerName}`,
-          description: `${formatCurrency(l.balanceRemaining, l.currency)} remaining${days === 0 ? ' — due today' : ` — in ${days} days`}`,
+          description: `${formatCurrencyInt(l.balanceRemaining, l.currency)} remaining${days === 0 ? ' — due today' : ` — in ${days} days`}`,
           severity: days <= 1 ? 'high' : 'medium',
           tone: 'positive', // money coming back to you
           dueDate: l.agreedDueDate,

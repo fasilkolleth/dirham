@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
-import OwnedPropertyPage from './Owned'
-import RentedPropertyPage from './Rented'
-import { cn } from '@/utils/cn'
+import OwnedPropertySection from './Owned'
+import RentedPropertySection from './Rented'
 
 const TABS = [
-  { id: 'owned', label: 'Owned Properties' },
-  { id: 'rented', label: 'Rented Properties' },
+  { id: 'owned',  label: 'Owned Property' },
+  { id: 'rented', label: 'Rented Home' },
 ]
 
 export default function PropertiesPage() {
@@ -15,48 +14,63 @@ export default function PropertiesPage() {
 
   return (
     <Layout>
-      <Header title="Properties" />
 
-      <div className="px-4 md:px-8 pt-2 md:pt-4 pb-0">
-        {/* Mobile: segment control */}
-        <div className="md:hidden segment-control flex gap-0.5">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'flex-1 h-8 rounded-[var(--radius-md)] text-sm font-medium transition-all duration-200',
-                tab === t.id
-                  ? 'bg-[var(--surface)] text-[var(--text-1)] shadow-[var(--shadow-xs)]'
-                  : 'text-[var(--text-2)]'
-              )}
-            >
-              {t.id === 'owned' ? 'Owned' : 'Rented'}
-            </button>
-          ))}
-        </div>
+      {/* Mobile header */}
+      <Header className="md:hidden" title="Properties" />
 
-        {/* Desktop: underline tab bar */}
-        <div className="hidden md:flex gap-0 border-b border-[var(--border)]">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'px-4 py-2.5 text-sm font-medium transition-all border-b-2 -mb-px',
-                tab === t.id
-                  ? 'border-[var(--accent)] text-[var(--accent-text)]'
-                  : 'border-transparent text-[var(--text-2)] hover:text-[var(--text-1)]'
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
+      {/* Desktop inline header */}
+      <div className="hidden md:block px-8 pt-8 pb-0">
+        <h1 style={{ margin: 0, fontSize: 27, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text-1)', lineHeight: 1.2 }}>
+          Properties
+        </h1>
+        <p style={{ margin: '5px 0 0', fontSize: 14, color: 'var(--text-2)' }}>
+          Your owned apartment and rented home
+        </p>
+      </div>
+
+      {/* ── Tab bar — underline style, all screen sizes ─────────────── */}
+      <div className="px-5 md:px-8 mt-5 md:mt-6" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', gap: 0 }}>
+          {TABS.map(t => {
+            const isActive = tab === t.id
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                style={{
+                  position: 'relative',
+                  height: 42,
+                  padding: '0 4px',
+                  marginRight: 28,
+                  fontSize: 14,
+                  fontWeight: isActive ? 700 : 500,
+                  color: isActive ? 'var(--text-1)' : 'var(--text-2)',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: `2.5px solid ${isActive ? 'var(--accent)' : 'transparent'}`,
+                  marginBottom: -1,
+                  cursor: 'pointer',
+                  transition: 'color .15s, border-color .15s',
+                  fontFamily: 'inherit',
+                  whiteSpace: 'nowrap',
+                  letterSpacing: '-0.01em',
+                }}
+                onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-1)' }}
+                onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-2)' }}
+              >
+                {t.label}
+              </button>
+            )
+          })}
         </div>
       </div>
 
-      {tab === 'owned' && <OwnedPropertyPage />}
-      {tab === 'rented' && <RentedPropertyPage />}
+      {/* Active section */}
+      <div className="px-5 md:px-8 pt-6 pb-10 md:pb-12 animate-fade-in">
+        {tab === 'owned'  && <OwnedPropertySection />}
+        {tab === 'rented' && <RentedPropertySection />}
+      </div>
+
     </Layout>
   )
 }

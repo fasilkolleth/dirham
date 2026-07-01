@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
@@ -6,65 +6,106 @@ import EMIPage from './EMI'
 import BankBalancesPage from './BankBalances'
 import LendingPage from './Lending'
 import BorrowingPage from './Borrowing'
-import { cn } from '@/utils/cn'
 
 const TABS = [
-  { id: 'bank', label: 'Bank Balances' },
-  { id: 'emi', label: 'EMI Tracker' },
-  { id: 'lending', label: 'Lending' },
-  { id: 'borrowing', label: 'Borrowing' },
+  { id: 'bank',      label: 'Bank Accounts' },
+  { id: 'emi',       label: 'EMI Tracker'   },
+  { id: 'lending',   label: 'Lending'        },
+  { id: 'borrowing', label: 'Borrowing'      },
 ]
 
 export default function TrackersPage() {
   const location = useLocation()
   const initialTab = TABS.some(t => t.id === location.state?.tab) ? location.state.tab : 'bank'
   const [tab, setTab] = useState(initialTab)
+  const tabRefs = useRef({})
+
+  // Auto-scroll active tab into view when it changes (fixes clipping on mobile)
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+  }, [tab])
 
   return (
     <Layout>
-      <Header title="Trackers" />
+      {/* Mobile header */}
+      <Header className="md:hidden" title="Trackers" />
 
-      <div className="px-4 md:px-8 pt-2 md:pt-4 pb-0">
-        {/* Mobile: segment control */}
-        <div className="md:hidden segment-control flex gap-0.5">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'flex-1 h-8 rounded-[var(--radius-md)] text-sm font-medium transition-all duration-200',
-                tab === t.id
-                  ? 'bg-[var(--surface)] text-[var(--text-1)] shadow-[var(--shadow-xs)]'
-                  : 'text-[var(--text-2)]'
-              )}
-            >
-              {t.id === 'emi' ? 'EMIs' : t.id === 'bank' ? 'Bank' : t.id === 'lending' ? 'Lending' : 'Borrowing'}
-            </button>
-          ))}
-        </div>
-
-        {/* Desktop: underline tab bar */}
-        <div className="hidden md:flex gap-0 border-b border-[var(--border)]">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'px-4 py-2.5 text-sm font-medium transition-all border-b-2 -mb-px',
-                tab === t.id
-                  ? 'border-[var(--accent)] text-[var(--accent-text)]'
-                  : 'border-transparent text-[var(--text-2)] hover:text-[var(--text-1)]'
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
+      {/* Desktop inline header */}
+      <div className="hidden md:flex items-start justify-between gap-6 px-8 pt-8 pb-0">
+        <div>
+          <h1 style={{ margin: 0, fontSize: 27, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text-1)', lineHeight: 1.2 }}>
+            Trackers
+          </h1>
+          <p style={{ margin: '5px 0 0', fontSize: 14, color: 'var(--text-2)' }}>
+            Monitor your EMIs, accounts, and money flow
+          </p>
         </div>
       </div>
 
-      {tab === 'emi' && <EMIPage />}
-      {tab === 'bank' && <BankBalancesPage />}
-      {tab === 'lending' && <LendingPage />}
+      {/* ── MOBILE tabs: equal-width, no scroll needed ─────────────────── */}
+      <div className="md:hidden px-5 mt-5" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex' }}>
+          {TABS.map(t => {
+            const isActive = tab === t.id
+            const mobileLabel = { bank: 'Bank', emi: 'EMI', lending: 'Lending', borrowing: 'Borrowing' }[t.id]
+            return (
+              <button
+                key={t.id}
+                ref={el => { tabRefs.current[t.id] = el }}
+                onClick={() => setTab(t.id)}
+                style={{
+                  flex: 1,
+                  height: 40,
+                  fontSize: 13,
+                  fontWeight: isActive ? 700 : 500,
+                  color: isActive ? 'var(--text-1)' : 'var(--text-2)',
+                  background: 'none', border: 'none',
+                  borderBottom: `2.5px solid ${isActive ? 'var(--accent)' : 'transparent'}`,
+                  marginBottom: -1, cursor: 'pointer',
+                  transition: 'color .15s, border-color .15s',
+                  fontFamily: 'inherit', whiteSpace: 'nowrap',
+                  padding: 0, textAlign: 'center',
+                }}
+              >
+                {mobileLabel}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* ── DESKTOP tabs: full labels, scrollable ────────────────────────── */}
+      <div className="hidden md:block px-8 mt-6 overflow-x-auto scrollbar-none" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', gap: 0, minWidth: 'max-content', paddingRight: 20 }}>
+          {TABS.map(t => {
+            const isActive = tab === t.id
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                style={{
+                  height: 42, padding: '0 4px', marginRight: 24,
+                  fontSize: 14, fontWeight: isActive ? 700 : 500,
+                  color: isActive ? 'var(--text-1)' : 'var(--text-2)',
+                  background: 'none', border: 'none',
+                  borderBottom: `2.5px solid ${isActive ? 'var(--accent)' : 'transparent'}`,
+                  marginBottom: -1, cursor: 'pointer',
+                  transition: 'color .15s, border-color .15s',
+                  fontFamily: 'inherit', whiteSpace: 'nowrap', letterSpacing: '-0.01em',
+                }}
+                onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-1)' }}
+                onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = 'var(--text-2)' }}
+              >
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {tab === 'bank'      && <BankBalancesPage />}
+      {tab === 'emi'       && <EMIPage />}
+      {tab === 'lending'   && <LendingPage />}
       {tab === 'borrowing' && <BorrowingPage />}
     </Layout>
   )

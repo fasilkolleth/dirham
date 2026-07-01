@@ -9,6 +9,10 @@ import {
   addTenantHistory, updateTenantHistory, deleteTenantHistory,
   addRentedProperty, updateRentedProperty, deleteRentedProperty,
   addRentedCheque, updateRentedCheque, deleteRentedCheque,
+  addRentedDocument, deleteRentedDocument,
+  addOwnedDocument, deleteOwnedDocument, deleteOwnedChequeRecord,
+  addOwnedHistoryDocument, deleteOwnedHistoryDocument,
+  addRentedContractHistory, addRentedContractHistoryDocument, deleteRentedChequeRecord,
 } from '@/services/firestore'
 
 function useCollection(col, ...queryConstraints) {
@@ -88,4 +92,50 @@ export function useRentedCheques(propId) {
   const updateMutation = useMutation({ mutationFn: ({ id, data }) => updateRentedCheque(propId, id, data) })
   const deleteMutation = useMutation({ mutationFn: (id) => deleteRentedCheque(propId, id) })
   return { cheques, isLoading, addMutation, updateMutation, deleteMutation }
+}
+
+export function useRentedDocuments(propId) {
+  const [documents, isLoading] = useSubCollection(
+    ['property_rented', propId, 'documents'], !!propId, orderBy('createdAt', 'desc')
+  )
+  const addMutation    = useMutation({ mutationFn: (data) => addRentedDocument(propId, data) })
+  const deleteMutation = useMutation({ mutationFn: (id)   => deleteRentedDocument(propId, id) })
+  return { documents, isLoading, addMutation, deleteMutation }
+}
+
+export function useOwnedDocuments(propId) {
+  const [documents, isLoading] = useSubCollection(
+    ['property_owned', propId, 'documents'], !!propId, orderBy('createdAt', 'desc')
+  )
+  const addMutation    = useMutation({ mutationFn: (data) => addOwnedDocument(propId, data) })
+  const deleteMutation = useMutation({ mutationFn: (id)   => deleteOwnedDocument(propId, id) })
+  return { documents, isLoading, addMutation, deleteMutation }
+}
+
+export function useRentedContractHistory(propId) {
+  const [history, isLoading] = useSubCollection(
+    ['property_rented', propId, 'contract_history'], !!propId, orderBy('archivedAt', 'desc')
+  )
+  const addMutation = useMutation({ mutationFn: (data) => addRentedContractHistory(propId, data) })
+  return { history, isLoading, addMutation }
+}
+
+export function useRentedContractHistoryDocuments(propId, historyId) {
+  const [documents, isLoading] = useSubCollection(
+    ['property_rented', propId, 'contract_history', historyId, 'documents'],
+    !!propId && !!historyId,
+    orderBy('createdAt', 'desc')
+  )
+  return { documents, isLoading }
+}
+
+export function useOwnedHistoryDocuments(propId, historyId) {
+  const [documents, isLoading] = useSubCollection(
+    ['property_owned', propId, 'tenant_history', historyId, 'documents'],
+    !!propId && !!historyId,
+    orderBy('createdAt', 'desc')
+  )
+  const addMutation    = useMutation({ mutationFn: (data) => addOwnedHistoryDocument(propId, historyId, data) })
+  const deleteMutation = useMutation({ mutationFn: (id)   => deleteOwnedHistoryDocument(propId, historyId, id) })
+  return { documents, isLoading, addMutation, deleteMutation }
 }

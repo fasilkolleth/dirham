@@ -1,15 +1,14 @@
 import { useState } from 'react'
 import {
   ChevronLeft, ChevronRight, Pencil, Trash2, Check, X,
-  PiggyBank, Plus, StickyNote, AlertTriangle, Clock, Landmark, Search, CheckCircle2,
+  PiggyBank, Plus, StickyNote, AlertTriangle, Clock, Landmark, Search,
+  CheckCircle2, ArrowUpRight, ArrowDownRight, Wallet,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
-import { Card } from '@/components/ui/Card'
-import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
+import { Button } from '@/components/ui/Button'
 import { Input, Select, Textarea } from '@/components/ui/Input'
-import { ProgressBar } from '@/components/ui/ProgressBar'
 import { BudgetSummaryFooter } from '@/components/shared/BudgetSummaryFooter'
 import { CategoryIcon } from '@/components/shared/CategoryIcon'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -17,38 +16,44 @@ import { FAB } from '@/components/shared/FAB'
 import { useBudget } from '@/hooks/useBudget'
 import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useApp } from '@/context/AppContext'
-import { formatCurrency } from '@/utils/currencyFormatter'
+import { formatCurrencySmart as fmt } from '@/utils/currencyFormatter'
 import { normCurrency } from '@/utils/currencies'
-import { monthLabel, currentMonthKey, prevMonth, nextMonth, isCurrentMonth } from '@/utils/dateHelpers'
+import { monthLabel, currentMonthKey, prevMonth, nextMonth } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
+
+/* ── Shared card shell ───────────────────────────────────────────────────── */
+const CARD = {
+  background: 'var(--surface)',
+  border: '1px solid var(--border)',
+  borderRadius: 16,
+  boxShadow: 'var(--shadow-card)',
+}
 
 const BLANK_ITEM = { category: '', type: 'expense', planned: '', actual: '', notes: '', accountId: '' }
 
 export default function BudgetPage() {
-  const [monthKey, setMonthKey] = useState(currentMonthKey())
-  const [showForm, setShowForm] = useState(false)
+  const [monthKey, setMonthKey]   = useState(currentMonthKey())
+  const [showForm, setShowForm]   = useState(false)
   const [editingItem, setEditingItem] = useState(null)
-  const [form, setForm] = useState(BLANK_ITEM)
-  const [saving, setSaving] = useState(false)
-  const [editActual, setEditActual] = useState(null)
+  const [form, setForm]           = useState(BLANK_ITEM)
+  const [saving, setSaving]       = useState(false)
+  const [editActual, setEditActual]   = useState(null)
   const [actualInput, setActualInput] = useState('')
 
   const { budget, isLoading, template, saveMutation, initFromTemplate } = useBudget(monthKey)
   const { accounts: allAccounts } = useBankAccounts()
-  const { activeCurrency: cur } = useApp()
-  // Budget items can only link to accounts of the same currency world.
+  const { activeCurrency: cur }   = useApp()
   const accounts = allAccounts.filter(a => normCurrency(a.currency) === cur)
 
-  const items = budget?.items || []
-  const income   = items.filter(i => i.type === 'income')
-  const expenses = items.filter(i => i.type === 'expense')
-  const totalIncome      = income.reduce((s, i)   => s + Number(i.actual  || 0), 0)
-  const totalExpenses    = expenses.reduce((s, i)  => s + Number(i.actual  || 0), 0)
-  const totalPlannedExp  = expenses.reduce((s, i)  => s + Number(i.planned || 0), 0)
-  const net = totalIncome - totalExpenses
-  // Expenses first, income listed below them.
-  const orderedItems = [...expenses, ...income]
+  const items           = budget?.items || []
+  const income          = items.filter(i => i.type === 'income')
+  const expenses        = items.filter(i => i.type === 'expense')
+  const totalIncome     = income.reduce((s, i)  => s + Number(i.actual  || 0), 0)
+  const totalExpenses   = expenses.reduce((s, i) => s + Number(i.actual  || 0), 0)
+  const totalPlannedExp = expenses.reduce((s, i) => s + Number(i.planned || 0), 0)
+  const net             = totalIncome - totalExpenses
+  const orderedItems    = [...expenses, ...income]
 
   const openAdd  = () => { setForm(BLANK_ITEM); setEditingItem(null); setShowForm(true) }
   const openEdit = (item) => {
@@ -93,44 +98,81 @@ export default function BudgetPage() {
   const handleLoadTemplate = async () => {
     const result = await initFromTemplate()
     if (result.added === 0) {
-      toast('All template items already exist in this month\'s budget', { icon: '✓' })
+      toast('All template items already exist', { icon: '✓' })
     } else {
       const msg = result.skipped > 0
-        ? `Added ${result.added} new item${result.added !== 1 ? 's' : ''} · ${result.skipped} already existed`
+        ? `Added ${result.added} item${result.added !== 1 ? 's' : ''} · ${result.skipped} already existed`
         : `Added ${result.added} item${result.added !== 1 ? 's' : ''} from template`
       toast.success(msg)
     }
   }
 
-  const monthNav = (
-    <div className="flex items-center gap-1">
-      <button onClick={() => setMonthKey(prevMonth(monthKey))} className="w-8 h-8 flex items-center justify-center text-[var(--accent-text)] rounded-[var(--radius-md)] hover:bg-[var(--surface-2)] transition-colors">
-        <ChevronLeft size={18} />
+  /* ── Month navigation pill ──────────────────────────────────────────── */
+  const MonthNav = ({ compact = false }) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 2, padding: 3, background: 'var(--surface-2)', borderRadius: 11 }}>
+      <button
+        onClick={() => setMonthKey(prevMonth(monthKey))}
+        style={{ width: compact ? 30 : 34, height: compact ? 30 : 34, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}
+      >
+        <ChevronLeft size={16} />
       </button>
-      <span className="text-sm font-medium text-[var(--text-2)] min-w-[88px] md:min-w-[100px] text-center">{monthLabel(monthKey)}</span>
-      <button onClick={() => setMonthKey(nextMonth(monthKey))} disabled={isCurrentMonth(monthKey)} className="w-8 h-8 flex items-center justify-center text-[var(--accent-text)] rounded-[var(--radius-md)] hover:bg-[var(--surface-2)] transition-colors disabled:opacity-30">
-        <ChevronRight size={18} />
+      <span style={{ fontSize: compact ? 12.5 : 13, fontWeight: 700, minWidth: compact ? 88 : 100, textAlign: 'center', color: 'var(--text-1)', padding: '0 4px' }}>
+        {monthLabel(monthKey)}
+      </span>
+      <button
+        onClick={() => setMonthKey(nextMonth(monthKey))}
+        style={{ width: compact ? 30 : 34, height: compact ? 30 : 34, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}
+      >
+        <ChevronRight size={16} />
       </button>
     </div>
   )
 
+  const AddBtn = () => (
+    <button
+      onClick={openAdd}
+      style={{ display: 'flex', alignItems: 'center', gap: 7, height: 42, padding: '0 18px', background: 'var(--accent)', borderRadius: 12, color: '#fff', fontWeight: 700, fontSize: 13.5, border: 'none', cursor: 'pointer', flexShrink: 0, transition: 'opacity .15s' }}
+      className="hover:opacity-90 active:scale-[0.98]"
+    >
+      <Plus size={15} strokeWidth={2.5} /> Add Item
+    </button>
+  )
+
   return (
     <Layout>
+
+      {/* ── Mobile header ────────────────────────────────────────────── */}
       <Header
+        className="md:hidden"
         title="Budget"
         rightAction={
-          <div className="flex items-center gap-2 md:gap-3">
-            {monthNav}
-            <Button onClick={openAdd} size="sm" className="hidden md:flex gap-1.5">
-              <Plus size={14} /> Add Item
-            </Button>
+          <div className="flex items-center gap-2">
+            <MonthNav compact />
           </div>
         }
       />
 
-      <div className="px-4 md:px-8 pt-4 md:pt-6 pb-28 md:pb-6 space-y-6 animate-fade-in">
+      {/* ── Desktop inline header ────────────────────────────────────── */}
+      <div className="hidden md:flex items-start justify-between gap-6 px-8 pt-8 pb-6">
+        <div>
+          <h1 style={{ margin: 0, fontSize: 27, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text-1)', lineHeight: 1.2 }}>
+            Budget
+          </h1>
+          <p style={{ margin: '5px 0 0', fontSize: 14, color: 'var(--text-2)' }}>
+            Money plan for{' '}
+            <span style={{ fontWeight: 700, color: 'var(--text-1)' }}>{monthLabel(monthKey)}</span>
+          </p>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <MonthNav />
+          <AddBtn />
+        </div>
+      </div>
 
-        {/* ── Empty State ─────────────────────────────────────────────── */}
+      {/* ── Page content ─────────────────────────────────────────────── */}
+      <div className="px-4 md:px-8 pt-5 md:pt-0 pb-28 md:pb-10 space-y-5 animate-fade-in">
+
+        {/* Empty state */}
         {!isLoading && items.length === 0 && (
           <EmptyState
             icon={<PiggyBank size={26} />}
@@ -139,9 +181,7 @@ export default function BudgetPage() {
             action={
               <div className="flex flex-col gap-2 w-full max-w-xs">
                 {template?.items?.length > 0 && (
-                  <Button onClick={handleLoadTemplate} className="w-full">
-                    Load from Template
-                  </Button>
+                  <Button onClick={handleLoadTemplate} className="w-full">Load from Template</Button>
                 )}
                 <Button variant="secondary" onClick={openAdd} className="w-full">Add Manually</Button>
               </div>
@@ -149,40 +189,42 @@ export default function BudgetPage() {
           />
         )}
 
-        {/* ── Main Content: Tables + Summary Panel ───────────────────── */}
         {items.length > 0 && (
           <>
-            {/* Mobile: surface the action list at the top so it isn't missed */}
+            {/* Mobile: show action list at top */}
             <RemainingToPay items={items} currency={cur} className="md:hidden" />
 
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-5 md:gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-5">
 
-            {/* Left: Combined ledger (matches Dashboard Budget Overview) */}
-            <div className="md:col-span-3 space-y-6">
-              <BudgetLedger
-                items={orderedItems} currency={cur}
-                totalIncome={totalIncome} totalExpenses={totalExpenses} net={net}
-                onEdit={openEdit} onDelete={handleDelete}
-                editActual={editActual} actualInput={actualInput} setActualInput={setActualInput}
-                onEditActual={(id, val) => { setEditActual(id); setActualInput(String(val || '')) }}
-                onSaveActual={saveActual} onCancelActual={() => setEditActual(null)}
-              />
+              {/* ── Left: Ledger table ───────────────────────────── */}
+              <div className="md:col-span-3 space-y-4">
+                <BudgetLedger
+                  items={orderedItems} currency={cur}
+                  totalIncome={totalIncome} totalExpenses={totalExpenses} net={net}
+                  onEdit={openEdit} onDelete={handleDelete}
+                  editActual={editActual} actualInput={actualInput}
+                  setActualInput={setActualInput}
+                  onEditActual={(id, val) => { setEditActual(id); setActualInput(String(val || '')) }}
+                  onSaveActual={saveActual}
+                  onCancelActual={() => setEditActual(null)}
+                />
+                {template?.items?.length > 0 && (
+                  <button
+                    onClick={handleLoadTemplate}
+                    style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <Plus size={14} /> Add missing from template
+                  </button>
+                )}
+              </div>
 
-              {/* Load from template button */}
-              {template?.items?.length > 0 && (
-                <Button variant="secondary" onClick={handleLoadTemplate} size="sm" className="gap-1.5">
-                  <Plus size={13} /> Add Missing from Template
-                </Button>
-              )}
-            </div>
-
-            {/* Right: Budget Summary Panel */}
-            <div className="md:col-span-2">
-              <BudgetSummaryPanel
-                items={items} currency={cur}
-                totalPlannedExp={totalPlannedExp} totalExpenses={totalExpenses}
-              />
-            </div>
+              {/* ── Right: Summary panel ─────────────────────────── */}
+              <div className="md:col-span-2">
+                <BudgetSummaryPanel
+                  items={items} currency={cur}
+                  totalPlannedExp={totalPlannedExp} totalExpenses={totalExpenses}
+                />
+              </div>
 
             </div>
           </>
@@ -191,6 +233,7 @@ export default function BudgetPage() {
 
       <FAB onClick={openAdd} label="Add budget item" />
 
+      {/* ── Add / Edit Modal ─────────────────────────────────────────── */}
       <Modal open={showForm} onClose={() => setShowForm(false)} title={editingItem ? 'Edit Item' : 'Add Budget Item'}>
         <div className="space-y-4">
           <Input label="Category" value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. Groceries, Salary" />
@@ -200,12 +243,12 @@ export default function BudgetPage() {
           </Select>
           <div className="grid grid-cols-2 gap-3">
             <Input label={`Planned (${cur})`} type="number" value={form.planned} onChange={e => setForm(f => ({ ...f, planned: e.target.value }))} placeholder="0" />
-            <Input label={`Actual (${cur})`} type="number" value={form.actual} onChange={e => setForm(f => ({ ...f, actual: e.target.value }))} placeholder="0" />
+            <Input label={`Actual (${cur})`}  type="number" value={form.actual}  onChange={e => setForm(f => ({ ...f, actual: e.target.value }))}  placeholder="0" />
           </div>
           {accounts.length > 0 && (
             <Select
               label={form.type === 'income' ? 'Receive into account (optional)' : 'Pay from account (optional)'}
-              hint={`The actual amount ${form.type === 'income' ? 'is added to' : 'is deducted from'} this account's balance, and updates as you edit it. Leave blank for items already tracked elsewhere (don't link EMI or Rent).`}
+              hint={`The actual amount ${form.type === 'income' ? 'is added to' : 'is deducted from'} this account's balance. Leave blank for items already tracked elsewhere.`}
               value={form.accountId || ''}
               onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}
             >
@@ -213,13 +256,7 @@ export default function BudgetPage() {
               {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
             </Select>
           )}
-          <Textarea
-            label="Notes"
-            value={form.notes}
-            onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-            rows={2}
-            placeholder="Optional — payment reference, due date reminder, etc."
-          />
+          <Textarea label="Notes" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} placeholder="Optional — payment reference, due date reminder…" />
           <div className="flex gap-3">
             <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
             <Button onClick={handleSave} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
@@ -230,28 +267,24 @@ export default function BudgetPage() {
   )
 }
 
-/* ── Budget Ledger (combined income + expenses, matches Dashboard) ─────────── */
+/* ─────────────────────────────────────────────────────────────────────────
+   Helpers
+───────────────────────────────────────────────────────────────────────── */
 
-// Income: reaching/beating the target is GOOD (green surplus); falling short is
-// just money yet to come (neutral). Expense: under budget is good (green), over
-// budget is bad (red).
 function remainingOf(item, currency) {
-  const planned = Number(item.planned) || 0
-  const actual = Number(item.actual) || 0
+  const planned   = Number(item.planned) || 0
+  const actual    = Number(item.actual)  || 0
   const remaining = planned - actual
   if (item.type === 'income') {
-    if (actual >= planned) {
-      return { text: remaining === 0 ? formatCurrency(0, currency) : `+${formatCurrency(actual - planned, currency)}`, cls: 'text-[var(--success)]' }
-    }
-    return { text: formatCurrency(remaining, currency), cls: 'text-[var(--text-2)]' }
+    if (actual >= planned) return { text: remaining === 0 ? fmt(0, currency) : `+${fmt(actual - planned, currency)}`, cls: 'text-[var(--success)]' }
+    return { text: fmt(remaining, currency), cls: 'text-[var(--text-2)]' }
   }
-  // Expense: over → red, fully paid → muted (calm), still owing → amber (stands out).
-  if (remaining < 0) return { text: `-${formatCurrency(Math.abs(remaining), currency)}`, cls: 'text-[var(--danger)] font-medium' }
-  if (remaining === 0) return { text: formatCurrency(0, currency), cls: 'text-[var(--text-3)]' }
-  return { text: formatCurrency(remaining, currency), cls: 'text-[var(--warning)] font-semibold' }
+  if (remaining < 0) return { text: `-${fmt(Math.abs(remaining), currency)}`, cls: 'text-[var(--danger)] font-medium' }
+  if (remaining === 0) return { text: fmt(0, currency), cls: 'text-[var(--text-3)]' }
+  return { text: fmt(remaining, currency), cls: 'text-[var(--warning)] font-semibold' }
 }
 
-const PILL_TONE = {
+const PILL = {
   green: 'bg-[var(--success-bg)] text-[var(--success)]',
   amber: 'bg-[var(--warning-bg)] text-[var(--warning)]',
   red:   'bg-[var(--danger-bg)] text-[var(--danger)]',
@@ -259,33 +292,58 @@ const PILL_TONE = {
 
 function StatusPill({ tone, icon: Icon, children }) {
   return (
-    <span className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap', PILL_TONE[tone])}>
+    <span className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap', PILL[tone])}>
       {Icon && <Icon size={11} />}{children}
     </span>
   )
 }
 
-// Status of a budget line. Paid/Received → calm green pill; an expense with
-// nothing paid yet → amber "Due" (so it stands out); over budget → red;
-// partially paid → a slim bar (the one case where progress is informative).
 function ItemProgress({ item }) {
-  const planned = Number(item.planned) || 0
-  const actual = Number(item.actual) || 0
-  const income = item.type === 'income'
+  const planned   = Number(item.planned) || 0
+  const actual    = Number(item.actual)  || 0
+  const income    = item.type === 'income'
   const remaining = planned - actual
 
-  if (planned > 0 && actual >= planned && !(item.type === 'expense' && remaining < 0)) {
+  if (planned > 0 && actual >= planned && !(item.type === 'expense' && remaining < 0))
     return <StatusPill tone="green" icon={CheckCircle2}>{income ? 'Received' : 'Paid'}</StatusPill>
-  }
-  if (item.type === 'expense' && remaining < 0) {
+  if (item.type === 'expense' && remaining < 0)
     return <StatusPill tone="red" icon={AlertTriangle}>Over</StatusPill>
-  }
-  if (item.type === 'expense' && actual <= 0 && planned > 0) {
+  if (item.type === 'expense' && actual <= 0 && planned > 0)
     return <StatusPill tone="amber" icon={Clock}>Due</StatusPill>
-  }
-  return <ProgressBar value={actual} max={planned} kind={income ? 'income' : 'expense'} className="w-full" />
+
+  const pct = planned > 0 ? Math.min(100, (actual / planned) * 100) : 0
+  const barColor = income
+    ? (actual >= planned ? 'var(--success)' : 'var(--accent)')
+    : (actual > planned ? 'var(--danger)' : actual >= planned ? 'var(--success)' : 'var(--warning)')
+  return (
+    <div style={{ height: 6, background: 'var(--surface-2)', borderRadius: 999, overflow: 'hidden', width: '100%' }}>
+      <div style={{ height: '100%', width: `${pct}%`, background: barColor, borderRadius: 999, transition: 'width .4s ease' }} />
+    </div>
+  )
 }
 
+/* ── Section divider row ────────────────────────────────────────────────── */
+function SectionRow({ label, isIncome }) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 8,
+      padding: '7px 24px',
+      background: isIncome ? 'var(--success-bg)' : 'var(--surface-2)',
+      borderBottom: '1px solid var(--border)',
+      borderTop: isIncome ? '1px solid var(--border)' : 'none',
+    }}>
+      {isIncome
+        ? <ArrowUpRight size={13} color="var(--success)" />
+        : <ArrowDownRight size={13} color="var(--text-3)" />
+      }
+      <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.10em', textTransform: 'uppercase', color: isIncome ? 'var(--success)' : 'var(--label)' }}>
+        {label}
+      </span>
+    </div>
+  )
+}
+
+/* ── Budget Ledger ──────────────────────────────────────────────────────── */
 function BudgetLedger({
   items, currency, totalIncome, totalExpenses, net,
   onEdit, onDelete,
@@ -294,265 +352,329 @@ function BudgetLedger({
 }) {
   const [query, setQuery] = useState('')
   const q = query.trim().toLowerCase()
-  // Search only filters which rows are shown; the footer totals stay on the full budget.
-  const filtered = q
+
+  const allFiltered = q
     ? items.filter(i => (i.category || '').toLowerCase().includes(q) || (i.notes || '').toLowerCase().includes(q))
     : items
 
+  const filteredExpenses = allFiltered.filter(i => i.type === 'expense')
+  const filteredIncome   = allFiltered.filter(i => i.type === 'income')
+
+  const TableRow = ({ item }) => {
+    const isIncome = item.type === 'income'
+    const r = remainingOf(item, currency)
+    return (
+      <div className={cn(
+        'group px-6 py-3 grid grid-cols-12 gap-2 items-center border-b border-[var(--border)] transition-colors',
+        isIncome ? 'hover:brightness-95' : 'hover:bg-[var(--surface-2)]'
+      )}
+      style={isIncome ? { background: 'var(--success-bg)' } : {}}>
+        {/* Category */}
+        <div className="col-span-4 min-w-0">
+          <div className="flex items-center gap-2.5">
+            <CategoryIcon name={item.category} type={item.type} />
+            <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
+            {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" title="Posts to a bank account" />}
+            {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
+          </div>
+          {item.notes && <p className="text-[11px] text-[var(--text-3)] mt-0.5 italic leading-snug truncate pl-8">{item.notes}</p>}
+        </div>
+
+        <span className="col-span-2 text-sm text-right text-[var(--text-2)]">{fmt(item.planned, currency)}</span>
+
+        {/* Actual — inline editable */}
+        <div className="col-span-2 flex items-center justify-end gap-1.5">
+          {editActual === item.id ? (
+            <>
+              <input
+                type="number" value={actualInput}
+                onChange={e => setActualInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }}
+                className="h-7 w-20 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface)] text-[var(--text-1)] outline-none border border-[var(--accent)]"
+                autoFocus
+              />
+              <button onClick={() => onSaveActual(item.id)} className="text-[var(--success)]"><Check size={14} /></button>
+              <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={14} /></button>
+            </>
+          ) : (
+            <button
+              onClick={() => onEditActual(item.id, item.actual)}
+              className="text-sm font-medium text-[var(--text-1)] hover:text-[var(--accent-text)] transition-colors"
+            >
+              {fmt(item.actual, currency)}
+            </button>
+          )}
+        </div>
+
+        <span className={cn('col-span-2 text-sm text-right font-medium', r.cls)}>{r.text}</span>
+
+        {/* Progress + hover actions */}
+        <div className="col-span-2 flex items-center gap-2">
+          <div className="flex-1 min-w-0"><ItemProgress item={item} /></div>
+          <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0 transition-opacity">
+            <button onClick={() => onEdit(item)} className="text-[var(--text-3)] hover:text-[var(--accent-text)] p-0.5 transition-colors"><Pencil size={12} /></button>
+            <button onClick={() => onDelete(item.id)} className="text-[var(--text-3)] hover:text-[var(--danger)] p-0.5 transition-colors"><Trash2 size={12} /></button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const MobileRow = ({ item }) => (
+    <div className={cn('px-4 py-3', item.type === 'income' && 'bg-[var(--success-bg)]')}>
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <CategoryIcon name={item.category} type={item.type} />
+            <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
+            {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" />}
+            {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
+          </div>
+          {item.notes && <p className="text-[11px] text-[var(--text-3)] italic mt-0.5 leading-snug pl-8">{item.notes}</p>}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button onClick={() => onEdit(item)} className="text-[var(--text-2)] p-0.5"><Pencil size={14} /></button>
+          <button onClick={() => onDelete(item.id)} className="text-[var(--danger)] p-0.5"><Trash2 size={14} /></button>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        {editActual === item.id ? (
+          <div className="flex items-center gap-1.5 flex-1">
+            <input type="number" value={actualInput} onChange={e => setActualInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }} className="h-7 flex-1 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface-2)] text-[var(--text-1)] outline-none border border-[var(--accent)]" autoFocus />
+            <button onClick={() => onSaveActual(item.id)} className="text-[var(--success)]"><Check size={15} /></button>
+            <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={15} /></button>
+          </div>
+        ) : (
+          <button onClick={() => onEditActual(item.id, item.actual)} className="text-left">
+            <span className="text-sm font-medium text-[var(--text-1)]">{fmt(item.actual, currency)}</span>
+            <span className="text-xs text-[var(--text-2)]"> / {fmt(item.planned, currency)}</span>
+          </button>
+        )}
+        <ItemProgress item={item} />
+      </div>
+    </div>
+  )
+
   return (
-    <Card>
-      {/* Header */}
-      <div className="px-4 md:px-6 pt-4 pb-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-[var(--text-1)] shrink-0">Budget Overview</h2>
-        <div className="relative w-full max-w-[150px] sm:max-w-[220px]">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+    <div style={CARD}>
+      {/* Card header — stacks on mobile, side-by-side on desktop */}
+      <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)' }}>
+        {/* Mobile: title + search stacked */}
+        <div className="flex md:hidden items-center justify-between gap-2 mb-2.5">
+          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Budget Overview</h2>
+        </div>
+        <div className="flex md:hidden" style={{ position: 'relative' }}>
+          <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)', pointerEvents: 'none' }} />
           <input
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="Search…"
-            className="w-full h-8 pl-7 pr-7 rounded-[var(--radius-md)] bg-[var(--surface-2)] text-[13px] text-[var(--text-1)] placeholder:text-[var(--text-3)] outline-none border border-transparent focus:border-[var(--accent)] transition-colors"
+            value={query} onChange={e => setQuery(e.target.value)} placeholder="Search categories…"
+            style={{ width: '100%', height: 36, paddingLeft: 30, paddingRight: query ? 32 : 12, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: 13, color: 'var(--text-1)', outline: 'none', fontFamily: 'inherit' }}
+            onFocus={e => e.target.style.borderColor = 'var(--accent)'}
+            onBlur={e => e.target.style.borderColor = 'var(--border)'}
           />
           {query && (
-            <button
-              onClick={() => setQuery('')}
-              title="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-3)] hover:text-[var(--text-1)] transition-colors"
-            >
+            <button onClick={() => setQuery('')} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', lineHeight: 0, padding: 0 }}>
               <X size={13} />
             </button>
           )}
+        </div>
+        {/* Desktop: side by side */}
+        <div className="hidden md:flex items-center justify-between gap-3">
+          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Budget Overview</h2>
+          <div style={{ position: 'relative', width: 180, flexShrink: 0 }}>
+            <Search size={13} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)', pointerEvents: 'none' }} />
+            <input
+              value={query} onChange={e => setQuery(e.target.value)} placeholder="Search…"
+              style={{ width: '100%', height: 34, paddingLeft: 30, paddingRight: query ? 28 : 10, borderRadius: 9, background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: 13, color: 'var(--text-1)', outline: 'none', fontFamily: 'inherit' }}
+              onFocus={e => e.target.style.borderColor = 'var(--accent)'}
+              onBlur={e => e.target.style.borderColor = 'var(--border)'}
+            />
+            {query && (
+              <button onClick={() => setQuery('')} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', lineHeight: 0, padding: 0 }}>
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* ── Desktop table ── */}
       <div className="hidden md:block">
-        <div className="px-6 py-2 grid grid-cols-12 gap-2 text-[11px] font-semibold text-[var(--text-3)] uppercase tracking-wide border-b border-[var(--border)]">
-          <span className="col-span-4">Category</span>
-          <span className="col-span-2 text-right">Planned</span>
-          <span className="col-span-2 text-right">Actual</span>
-          <span className="col-span-2 text-right">Remaining</span>
-          <span className="col-span-2">Progress</span>
+        {/* Column headers */}
+        <div style={{ padding: '8px 24px', display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 8, borderBottom: '1px solid var(--border)' }}>
+          <span className="col-span-4 section-label">Category</span>
+          <span className="col-span-2 section-label text-right">Planned</span>
+          <span className="col-span-2 section-label text-right">Actual</span>
+          <span className="col-span-2 section-label text-right">Remaining</span>
+          <span className="col-span-2 section-label">Status</span>
         </div>
 
-        {filtered.map(item => {
-          const isIncome = item.type === 'income'
-          const r = remainingOf(item, currency)
-          return (
-            <div key={item.id} className={cn(
-              'group px-6 py-3 grid grid-cols-12 gap-2 items-center border-b border-[var(--border)] transition-colors',
-              isIncome ? 'bg-[var(--success-bg)]' : 'hover:bg-[var(--surface-2)]'
-            )}>
-              {/* Category + note */}
-              <div className="col-span-4 min-w-0">
-                <div className="flex items-center gap-2.5">
-                  <CategoryIcon name={item.category} type={item.type} />
-                  <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
-                  {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" title="Posts to a bank account" />}
-                  {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
-                </div>
-                {item.notes && (
-                  <p className="text-[11px] text-[var(--text-3)] mt-0.5 italic leading-snug truncate pl-8">{item.notes}</p>
-                )}
-              </div>
+        {/* Expense rows */}
+        {filteredExpenses.length > 0 && (
+          <>
+            <SectionRow label="Expenses" isIncome={false} />
+            {filteredExpenses.map(item => <TableRow key={item.id} item={item} />)}
+          </>
+        )}
 
-              <span className="col-span-2 text-sm text-right text-[var(--text-2)]">{formatCurrency(item.planned, currency)}</span>
-
-              {/* Actual — inline editable */}
-              <div className="col-span-2 flex items-center justify-end gap-1.5">
-                {editActual === item.id ? (
-                  <>
-                    <input
-                      type="number"
-                      value={actualInput}
-                      onChange={e => setActualInput(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }}
-                      className="h-7 w-20 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface)] text-[var(--text-1)] outline-none border border-[var(--accent)]"
-                      autoFocus
-                    />
-                    <button onClick={() => onSaveActual(item.id)} className="text-[var(--success)]"><Check size={14} /></button>
-                    <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={14} /></button>
-                  </>
-                ) : (
-                  <button
-                    onClick={() => onEditActual(item.id, item.actual)}
-                    className="text-sm font-medium text-[var(--text-1)] hover:text-[var(--accent-text)] transition-colors"
-                  >
-                    {formatCurrency(item.actual, currency)}
-                  </button>
-                )}
-              </div>
-
-              <span className={cn('col-span-2 text-sm text-right font-medium', r.cls)}>
-                {r.text}
-              </span>
-
-              {/* Progress + actions */}
-              <div className="col-span-2 flex items-center gap-2">
-                <div className="flex-1 min-w-0"><ItemProgress item={item} /></div>
-                <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0 transition-opacity">
-                  <button onClick={() => onEdit(item)} className="text-[var(--text-3)] hover:text-[var(--accent-text)] p-0.5 transition-colors"><Pencil size={12} /></button>
-                  <button onClick={() => onDelete(item.id)} className="text-[var(--text-3)] hover:text-[var(--danger)] p-0.5 transition-colors"><Trash2 size={12} /></button>
-                </div>
-              </div>
-            </div>
-          )
-        })}
-
+        {/* Income rows */}
+        {filteredIncome.length > 0 && (
+          <>
+            <SectionRow label="Income" isIncome={true} />
+            {filteredIncome.map(item => <TableRow key={item.id} item={item} />)}
+          </>
+        )}
       </div>
 
       {/* ── Mobile cards ── */}
       <div className="md:hidden divide-y divide-[var(--border)]">
-        {filtered.map(item => (
-          <div key={item.id} className={cn('px-4 py-3', item.type === 'income' && 'bg-[var(--success-bg)]')}>
-            <div className="flex items-start justify-between gap-2 mb-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5">
-                  <CategoryIcon name={item.category} type={item.type} />
-                  <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
-                  {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" title="Posts to a bank account" />}
-                  {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
-                </div>
-                {item.notes && <p className="text-[11px] text-[var(--text-3)] italic mt-0.5 leading-snug pl-8">{item.notes}</p>}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button onClick={() => onEdit(item)} className="text-[var(--text-2)] p-0.5"><Pencil size={14} /></button>
-                <button onClick={() => onDelete(item.id)} className="text-[var(--danger)] p-0.5"><Trash2 size={14} /></button>
-              </div>
+        {filteredExpenses.length > 0 && (
+          <>
+            <div style={{ padding: '7px 16px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ArrowDownRight size={12} color="var(--text-3)" />
+              <span className="section-label">Expenses</span>
             </div>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              {editActual === item.id ? (
-                <div className="flex items-center gap-1.5 flex-1">
-                  <input type="number" value={actualInput} onChange={e => setActualInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }} className="h-7 flex-1 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface-2)] text-[var(--text-1)] outline-none border border-[var(--accent)]" autoFocus />
-                  <button onClick={() => onSaveActual(item.id)} className="text-[var(--success)]"><Check size={15} /></button>
-                  <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={15} /></button>
-                </div>
-              ) : (
-                <button onClick={() => onEditActual(item.id, item.actual)} className="text-left">
-                  <span className="text-sm font-medium text-[var(--text-1)]">{formatCurrency(item.actual, currency)}</span>
-                  <span className="text-xs text-[var(--text-2)]"> / {formatCurrency(item.planned, currency)}</span>
-                </button>
-              )}
+            {filteredExpenses.map(item => <MobileRow key={item.id} item={item} />)}
+          </>
+        )}
+        {filteredIncome.length > 0 && (
+          <>
+            <div style={{ padding: '7px 16px', background: 'var(--success-bg)', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <ArrowUpRight size={12} color="var(--success)" />
+              <span className="section-label" style={{ color: 'var(--success)' }}>Income</span>
             </div>
-            <ItemProgress item={item} />
-          </div>
-        ))}
+            {filteredIncome.map(item => <MobileRow key={item.id} item={item} />)}
+          </>
+        )}
       </div>
 
-      {q && filtered.length === 0 && (
-        <div className="px-4 md:px-6 py-8 text-center text-sm text-[var(--text-3)]">No categories match “{query}”.</div>
+      {q && allFiltered.length === 0 && (
+        <div style={{ padding: '32px 24px', textAlign: 'center', fontSize: 13, color: 'var(--text-3)' }}>
+          No categories match "{query}"
+        </div>
       )}
 
       <BudgetSummaryFooter income={totalIncome} expenses={totalExpenses} net={net} currency={currency} />
-    </Card>
+    </div>
   )
 }
 
-/* ── Remaining to Pay — the action list (planned but not yet fully paid) ───── */
-
+/* ── Remaining to Pay ───────────────────────────────────────────────────── */
 function RemainingToPay({ items, currency, className }) {
   const pending = items
     .filter(i => i.type === 'expense' && Number(i.planned) - Number(i.actual) > 0)
     .map(i => ({ ...i, remaining: Number(i.planned) - Number(i.actual) }))
     .sort((a, b) => b.remaining - a.remaining)
-  const total = pending.reduce((s, i) => s + i.remaining, 0)
-  const caughtUp = pending.length === 0
+  const total      = pending.reduce((s, i) => s + i.remaining, 0)
+  const caughtUp   = pending.length === 0
 
   return (
-    <Card className={className}>
-      {/* Amber accent bar draws the eye when something is actually due */}
-      {!caughtUp && <div className="h-1 bg-[var(--warning)]" />}
-      <div className="px-4 md:px-6 pt-4 pb-3 border-b border-[var(--border)] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Clock size={15} className={caughtUp ? 'text-[var(--success)]' : 'text-[var(--warning)]'} />
-          <h2 className="text-[15px] font-semibold text-[var(--text-1)]">Remaining to Pay</h2>
+    <div style={{ ...CARD, overflow: 'hidden' }} className={className}>
+      {!caughtUp && <div style={{ height: 3, background: 'linear-gradient(90deg,#F08C2E,#f5a623)' }} />}
+      <div style={{ padding: '16px 20px 14px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Clock size={15} color={caughtUp ? 'var(--success)' : 'var(--warning)'} />
+          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Remaining to Pay</span>
           {!caughtUp && (
-            <span className="text-[11px] font-bold text-[var(--warning)] bg-[var(--warning-bg)] border border-[var(--warning-border)] px-1.5 py-0.5 rounded-full leading-none">
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--warning)', background: 'var(--warning-bg)', border: '1px solid var(--warning-border)', padding: '1px 7px', borderRadius: 999 }}>
               {pending.length}
             </span>
           )}
         </div>
-        {!caughtUp && <span className="text-[15px] font-bold text-[var(--warning)] shrink-0">{formatCurrency(total, currency)}</span>}
+        {!caughtUp && <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--warning)' }}>{fmt(total, currency)}</span>}
       </div>
 
       {caughtUp ? (
-        <div className="px-4 md:px-6 py-6 flex flex-col items-center text-center gap-2">
-          <div className="w-9 h-9 rounded-full bg-[var(--success-bg)] flex items-center justify-center text-[var(--success)]">
-            <Check size={17} />
+        <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 8 }}>
+          <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--success-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Check size={17} color="var(--success)" />
           </div>
-          <p className="text-sm font-medium text-[var(--text-1)]">All caught up</p>
-          <p className="text-xs text-[var(--text-3)]">Every planned expense is fully paid.</p>
+          <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-1)', margin: 0 }}>All caught up</p>
+          <p style={{ fontSize: 11, color: 'var(--text-3)', margin: 0 }}>Every planned expense is fully paid.</p>
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border)]">
-          {pending.map(item => (
-            <div key={item.id} className="px-4 md:px-6 py-2.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <CategoryIcon name={item.category} type={item.type} />
-                <span className="text-sm text-[var(--text-1)] truncate">{item.category}</span>
-              </div>
-              <span className="text-sm font-semibold text-[var(--text-1)] shrink-0">{formatCurrency(item.remaining, currency)}</span>
+        <div>
+          {pending.map((item, i) => (
+            <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 20px', borderBottom: i < pending.length - 1 ? '1px solid var(--rowline)' : 'none' }}>
+              <CategoryIcon name={item.category} type={item.type} />
+              <span style={{ fontSize: 13.5, color: 'var(--text-1)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {item.category}
+              </span>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)', flexShrink: 0 }}>
+                {fmt(item.remaining, currency)}
+              </span>
             </div>
           ))}
         </div>
       )}
-    </Card>
+    </div>
   )
 }
 
-/* ── Budget Summary Panel ─────────────────────────────────────────────────── */
-
+/* ── Budget Summary Panel (right column on desktop) ────────────────────── */
 function BudgetSummaryPanel({ items, currency, totalPlannedExp, totalExpenses }) {
-  const spentPct = totalPlannedExp > 0 ? Math.min(999, Math.round((totalExpenses / totalPlannedExp) * 100)) : 0
+  const spentPct  = totalPlannedExp > 0 ? Math.min(999, Math.round((totalExpenses / totalPlannedExp) * 100)) : 0
+  const isOver    = spentPct > 100
+  const barColor  = isOver
+    ? 'linear-gradient(90deg,#E05656,#f87171)'
+    : spentPct >= 80
+      ? 'linear-gradient(90deg,#F08C2E,#f5a623)'
+      : 'linear-gradient(90deg,#5B6CFF,#6F53FF)'
 
   const overBudget = items.filter(
     i => i.type === 'expense' && Number(i.actual) > Number(i.planned) && Number(i.planned) > 0
   )
 
   return (
-    <div className="space-y-6">
-
-      {/* Remaining to pay — surfaced first; it's the action list you shouldn't miss */}
+    <div className="space-y-4">
       <RemainingToPay items={items} currency={currency} className="hidden md:block" />
 
-      {/* Utilization */}
-      <Card>
-        <div className="px-4 md:px-6 pt-4 pb-3 border-b border-[var(--border)]">
-          <h2 className="text-[15px] font-semibold text-[var(--text-1)]">Budget Utilization</h2>
+      {/* Budget Utilization */}
+      <div style={{ ...CARD, overflow: 'hidden' }}>
+        <div style={{ padding: '16px 20px 14px', borderBottom: '1px solid var(--border)' }}>
+          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Budget Utilization</span>
         </div>
-        <div className="px-4 md:px-6 py-4">
-          <div className="flex items-end justify-between mb-3">
-            <p className="text-[34px] font-bold text-[var(--text-1)] leading-none tracking-tight">{spentPct}%</p>
-            <p className="text-xs text-[var(--text-3)] mb-1">of expenses budget</p>
+        <div style={{ padding: '20px 20px 22px' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 14 }}>
+            <span style={{ fontSize: 42, fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1, color: isOver ? 'var(--danger)' : 'var(--text-1)' }}>
+              {spentPct}%
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>of expenses budget</span>
           </div>
-          <ProgressBar value={totalExpenses} max={totalPlannedExp} className="h-2" />
-          <div className="flex justify-between mt-2.5 text-[11px] text-[var(--text-3)]">
-            <span>{formatCurrency(totalExpenses, currency)} spent</span>
-            <span>{formatCurrency(totalPlannedExp, currency)} planned</span>
+          {/* Gradient progress bar */}
+          <div style={{ height: 8, background: 'var(--surface-2)', borderRadius: 999, overflow: 'hidden' }}>
+            <div style={{ height: '100%', width: `${Math.min(100, spentPct)}%`, background: barColor, borderRadius: 999, transition: 'width .5s ease' }} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontSize: 11.5, color: 'var(--text-3)' }}>
+            <span>{fmt(totalExpenses, currency)} spent</span>
+            <span>{fmt(totalPlannedExp, currency)} planned</span>
           </div>
         </div>
-      </Card>
+      </div>
 
       {/* Over budget items */}
       {overBudget.length > 0 && (
-        <Card>
-          <div className="px-4 md:px-6 pt-4 pb-3 border-b border-[var(--border)] flex items-center gap-2">
-            <AlertTriangle size={15} className="text-[var(--danger)]" />
-            <h2 className="text-[15px] font-semibold text-[var(--text-1)]">Over Budget</h2>
+        <div style={{ ...CARD, overflow: 'hidden' }}>
+          <div style={{ padding: '16px 20px 14px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={15} color="var(--danger)" />
+            <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)' }}>Over Budget</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--danger)', background: 'var(--danger-bg)', padding: '1px 7px', borderRadius: 999 }}>
+              {overBudget.length}
+            </span>
           </div>
-          <div className="divide-y divide-[var(--border)]">
-            {overBudget.map(item => {
+          <div>
+            {overBudget.map((item, i) => {
               const over = Number(item.actual) - Number(item.planned)
               return (
-                <div key={item.id} className="px-4 md:px-6 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-sm text-[var(--text-1)] truncate flex-1">{item.category}</span>
-                  <span className="text-sm font-semibold text-[var(--danger)] shrink-0">+{formatCurrency(over, currency)}</span>
+                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 20px', borderBottom: i < overBudget.length - 1 ? '1px solid var(--rowline)' : 'none' }}>
+                  <CategoryIcon name={item.category} type={item.type} />
+                  <span style={{ fontSize: 13.5, color: 'var(--text-1)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.category}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--danger)', flexShrink: 0 }}>+{fmt(over, currency)}</span>
                 </div>
               )
             })}
           </div>
-        </Card>
+        </div>
       )}
-
     </div>
   )
 }
