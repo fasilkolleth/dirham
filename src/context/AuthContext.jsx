@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import {
-  GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
+  GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged
 } from 'firebase/auth'
+import toast from 'react-hot-toast'
 import { auth } from '@/services/firebase'
 
 const AuthContext = createContext(null)
@@ -55,6 +56,22 @@ export function AuthProvider({ children }) {
       setLoading(false)
     })
     return unsub
+  }, [])
+
+  // Handle redirect result from connectGoogleCalendar (redirect-based auth on PWA)
+  useEffect(() => {
+    getRedirectResult(auth).then(result => {
+      if (result) {
+        const credential = GoogleAuthProvider.credentialFromResult(result)
+        if (credential?.accessToken) {
+          saveCalendarToken(credential.accessToken)
+          setCalendarToken(credential.accessToken)
+          toast.success('Google Calendar connected!', { duration: 3000 })
+        }
+      }
+    }).catch(err => {
+      toast.error(`Calendar auth failed: ${err.message || 'Unknown error'}`, { duration: 4000 })
+    })
   }, [])
 
   // Re-request an access token with no user interaction, so a stale token
@@ -118,21 +135,19 @@ export function AuthProvider({ children }) {
   }
 
   // Called from Settings when the token has expired or Calendar was not
-  // authorised during the original sign-in.
+  // authorised during the original sign-in. Uses redirect-based auth which is
+  // more reliable on iOS PWAs (homescreen-installed apps).
   const connectGoogleCalendar = async () => {
     try {
       const provider = new GoogleAuthProvider()
       provider.addScope(CALENDAR_SCOPE)
       provider.setCustomParameters({ prompt: 'consent' })
-      const result = await signInWithPopup(auth, provider)
-      const credential = GoogleAuthProvider.credentialFromResult(result)
-      if (credential?.accessToken) {
-        saveCalendarToken(credential.accessToken)
-        setCalendarToken(credential.accessToken)
-        return true
-      }
-      return false
-    } catch {
+      // On PWA/mobile, redirect is more reliable than popup
+      await signInWithRedirect(auth, provider)
+      // getRedirectResult is handled in the useEffect above, no return needed
+      return true
+    } catch (err) {
+      toast.error(`Calendar connect failed: ${err.message || 'Unknown error'}`, { duration: 4000 })
       return false
     }
   }
