@@ -625,7 +625,7 @@ export default function SettingsPage() {
             )}
           </section>
 
-          <p className="md:col-span-2 text-xs text-[var(--text-3)] text-center pb-4">Dirham v1.9</p>
+          <p className="md:col-span-2 text-xs text-[var(--text-3)] text-center pb-4">Dirham v2.0</p>
         </div>
       </div>
     </Layout>
