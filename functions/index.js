@@ -1,4 +1,4 @@
-const functions = require('firebase-functions')
+const { onCall, HttpsError } = require('firebase-functions/v2/https')
 const admin = require('firebase-admin')
 const https = require('https')
 
@@ -8,7 +8,7 @@ function getOAuthCredentials() {
   const clientId = process.env.GOOGLE_CLIENT_ID
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET
   if (!clientId || !clientSecret) {
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       'failed-precondition',
       'Google OAuth credentials not configured on the server (functions/.env)'
     )
@@ -54,9 +54,10 @@ function postToGoogleTokenEndpoint(params) {
 // Exchange the one-time authorization `code` (from the manual OAuth redirect
 // in AuthContext.jsx) for an access token + refresh token. The refresh token
 // is stored server-side — it's never sent to the client.
-exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
+exports.exchangeCalendarCode = onCall(async (request) => {
+  const { auth, data } = request
   console.log('exchangeCalendarCode invoked', {
-    hasAuth: !!context.auth,
+    hasAuth: !!auth,
     hasCode: !!data?.code,
     redirectUri: data?.redirectUri,
     hasClientId: !!process.env.GOOGLE_CLIENT_ID,
@@ -64,12 +65,12 @@ exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
   })
 
   try {
-    if (!context.auth) {
-      throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
+    if (!auth) {
+      throw new HttpsError('unauthenticated', 'Must be logged in')
     }
     const { code, redirectUri } = data
     if (!code || !redirectUri) {
-      throw new functions.https.HttpsError('invalid-argument', 'Missing code or redirectUri')
+      throw new HttpsError('invalid-argument', 'Missing code or redirectUri')
     }
 
     const { clientId, clientSecret } = getOAuthCredentials()
@@ -86,9 +87,9 @@ exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
       throw new Error('Google did not return a refresh token. In your Google Account, remove this app\'s access under "Third-party access" and try connecting again.')
     }
 
-    await admin.firestore().collection('user_calendar').doc(context.auth.uid).set({
+    await admin.firestore().collection('user_calendar').doc(auth.uid).set({
       refreshToken: tokens.refresh_token,
-      email: context.auth.token.email || null,
+      email: auth.token?.email || null,
       connectedAt: new Date(),
     }, { merge: true })
 
@@ -96,26 +97,27 @@ exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
     return { accessToken: tokens.access_token }
   } catch (err) {
     console.error('exchangeCalendarCode error:', err instanceof Error ? err.message : err)
-    if (err instanceof functions.https.HttpsError) throw err
-    throw new functions.https.HttpsError('internal', err.message || 'Failed to exchange authorization code')
+    if (err instanceof HttpsError) throw err
+    throw new HttpsError('internal', err.message || 'Failed to exchange authorization code')
   }
 })
 
 // Exchange a stored refresh token for a new access token — called by the
 // client when the current access token is about to expire.
-exports.refreshCalendarToken = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
+exports.refreshCalendarToken = onCall(async (request) => {
+  const { auth } = request
+  if (!auth) {
+    throw new HttpsError('unauthenticated', 'Must be logged in')
   }
 
-  const userId = context.auth.uid
+  const userId = auth.uid
   const db = admin.firestore()
 
   try {
     const userCalendarDoc = await db.collection('user_calendar').doc(userId).get()
     const refreshToken = userCalendarDoc.data()?.refreshToken
     if (!refreshToken) {
-      throw new functions.https.HttpsError('not-found', 'No calendar token stored. Connect to Google Calendar first.')
+      throw new HttpsError('not-found', 'No calendar token stored. Connect to Google Calendar first.')
     }
 
     const { clientId, clientSecret } = getOAuthCredentials()
@@ -128,15 +130,15 @@ exports.refreshCalendarToken = functions.https.onCall(async (data, context) => {
 
     return { accessToken: tokens.access_token }
   } catch (err) {
-    console.error('Error refreshing calendar token:', err)
+    console.error('Error refreshing calendar token:', err instanceof Error ? err.message : err)
 
-    if (err instanceof functions.https.HttpsError) throw err
+    if (err instanceof HttpsError) throw err
 
     if (err.message?.includes('invalid_grant')) {
       await db.collection('user_calendar').doc(userId).delete()
-      throw new functions.https.HttpsError('failed-precondition', 'Calendar connection expired. Please reconnect in Settings.')
+      throw new HttpsError('failed-precondition', 'Calendar connection expired. Please reconnect in Settings.')
     }
 
-    throw new functions.https.HttpsError('internal', err.message || 'Failed to refresh token')
+    throw new HttpsError('internal', err.message || 'Failed to refresh token')
   }
 })
