@@ -2,10 +2,22 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import {
   GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
 } from 'firebase/auth'
+import { httpsCallable } from 'firebase/functions'
 import toast from 'react-hot-toast'
 import { auth } from '@/services/firebase'
+import { functions } from '@/services/firebase'
 
 const AuthContext = createContext(null)
+
+// Simple log capture for debugging calendar issues
+export const calendarDebugLogs = []
+function addLog(msg) {
+  const timestamp = new Date().toLocaleTimeString()
+  const entry = `[${timestamp}] ${msg}`
+  calendarDebugLogs.push(entry)
+  if (calendarDebugLogs.length > 50) calendarDebugLogs.shift() // keep last 50 logs
+  console.log(entry)
+}
 
 const ALLOWED_EMAIL = import.meta.env.VITE_ALLOWED_EMAIL || null
 const CALENDAR_TOKEN_KEY = 'gcal_token'
@@ -15,7 +27,17 @@ const REFRESH_MARGIN_MS = 5 * 60 * 1000 // silently refresh once < 5 min left
 function saveCalendarToken(token) {
   // Google OAuth tokens last 1 hour — store with 55 min expiry to be safe
   const expiresAt = Date.now() + 55 * 60 * 1000
-  localStorage.setItem(CALENDAR_TOKEN_KEY, JSON.stringify({ token, expiresAt }))
+  try {
+    if (!token) {
+      addLog('[Calendar] Attempted to save but token is null/undefined!')
+      return
+    }
+    localStorage.setItem(CALENDAR_TOKEN_KEY, JSON.stringify({ token, expiresAt }))
+    const saved = localStorage.getItem(CALENDAR_TOKEN_KEY)
+    addLog(`[Calendar] Token saved to localStorage. Verified: ${saved ? 'yes' : 'NO - FAILED'}`)
+  } catch (err) {
+    addLog(`[Calendar] ERROR saving to localStorage: ${err.message}`)
+  }
 }
 
 function readStoredToken() {
@@ -28,8 +50,15 @@ function readStoredToken() {
 
 function loadCalendarToken() {
   const stored = readStoredToken()
-  if (!stored) return null
-  if (Date.now() > stored.expiresAt) {
+  if (!stored) {
+    addLog('[Calendar] No stored token found')
+    return null
+  }
+  const timeLeft = stored.expiresAt - Date.now()
+  const isExpired = timeLeft <= 0
+  addLog(`[Calendar] Stored token found. Time left: ${Math.round(timeLeft / 1000)}s (${Math.round(timeLeft / 60000)}m). Expired: ${isExpired}`)
+  if (isExpired) {
+    addLog('[Calendar] Token expired, removing from storage')
     localStorage.removeItem(CALENDAR_TOKEN_KEY)
     return null
   }
@@ -42,6 +71,7 @@ export function AuthProvider({ children }) {
   const [error, setError] = useState(null)
   const [calendarToken, setCalendarToken] = useState(() => loadCalendarToken())
   const refreshingRef = useRef(false)
+  const connectingRef = useRef(false) // prevent refresh during popup flow
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
@@ -59,26 +89,28 @@ export function AuthProvider({ children }) {
   }, [])
 
 
-  // Re-request an access token with no user interaction, so a stale token
-  // (e.g. after reopening the app post-deploy, once the 55 min window has
-  // passed) doesn't force a manual Settings → Reconnect visit. If Google
-  // denies the silent request (no active session, or scope never granted),
-  // this quietly fails and the app just shows "disconnected" as before.
+  // Call Cloud Function to refresh the access token using stored refresh token
   const silentlyRefreshCalendarToken = async () => {
     if (refreshingRef.current) return
+
+    addLog('[Calendar] Attempting token refresh via Cloud Function...')
     refreshingRef.current = true
     try {
-      const provider = new GoogleAuthProvider()
-      provider.addScope(CALENDAR_SCOPE)
-      provider.setCustomParameters({ prompt: 'none', login_hint: auth.currentUser?.email })
-      const result = await signInWithPopup(auth, provider)
-      const credential = GoogleAuthProvider.credentialFromResult(result)
-      if (credential?.accessToken) {
-        saveCalendarToken(credential.accessToken)
-        setCalendarToken(credential.accessToken)
+      const refreshCalendarToken = httpsCallable(functions, 'refreshCalendarToken')
+      const response = await refreshCalendarToken()
+
+      if (response.data?.accessToken) {
+        addLog('[Calendar] Token refreshed successfully')
+        saveCalendarToken(response.data.accessToken)
+        setCalendarToken(response.data.accessToken)
       }
-    } catch {
-      // expected when there's no silent session to piggyback on
+    } catch (err) {
+      addLog(`[Calendar] Refresh failed: ${err.message}`)
+      // If it's a "not-found" error, the user needs to reconnect
+      if (err.message?.includes('No calendar token stored') || err.message?.includes('Calendar connection expired')) {
+        setCalendarToken(null)
+        toast.error('Calendar connection expired. Please reconnect in Settings.', { duration: 5000 })
+      }
     } finally {
       refreshingRef.current = false
     }
@@ -90,14 +122,31 @@ export function AuthProvider({ children }) {
     if (!user) return
 
     const checkAndRefresh = () => {
+      if (connectingRef.current) {
+        addLog('[Calendar] Connect in progress, skipping refresh check')
+        return
+      }
       const stored = readStoredToken()
-      const expiringSoon = !stored || stored.expiresAt - Date.now() < REFRESH_MARGIN_MS
-      if (expiringSoon) silentlyRefreshCalendarToken()
+      if (!stored) {
+        addLog('[Calendar] No token stored, skipping refresh')
+        return
+      }
+      const timeLeft = stored.expiresAt - Date.now()
+      const expiringSoon = timeLeft < REFRESH_MARGIN_MS
+      if (expiringSoon) {
+        addLog(`[Calendar] Token expiring soon (${Math.round(timeLeft / 60000)}m left), attempting refresh`)
+        silentlyRefreshCalendarToken()
+      } else {
+        addLog(`[Calendar] Token still valid (${Math.round(timeLeft / 60000)}m left)`)
+      }
     }
 
     checkAndRefresh()
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') checkAndRefresh()
+      if (document.visibilityState === 'visible') {
+        addLog('[Calendar] App came to foreground, checking token')
+        checkAndRefresh()
+      }
     }
     document.addEventListener('visibilitychange', handleVisibility)
     return () => document.removeEventListener('visibilitychange', handleVisibility)
@@ -122,24 +171,55 @@ export function AuthProvider({ children }) {
   // Called from Settings when the token has expired or Calendar was not
   // authorised during the original sign-in.
   const connectGoogleCalendar = async () => {
+    connectingRef.current = true
     try {
+      addLog('[Calendar] Connect button clicked, opening popup...')
       const provider = new GoogleAuthProvider()
       provider.addScope(CALENDAR_SCOPE)
-      provider.setCustomParameters({ prompt: 'consent' })
+      provider.addScope('https://www.googleapis.com/auth/userinfo.email')
+      provider.setCustomParameters({
+        prompt: 'consent',
+        access_type: 'offline', // Request refresh token
+      })
       const result = await signInWithPopup(auth, provider)
+      addLog(`[Calendar] Popup returned, got credential`)
       const credential = GoogleAuthProvider.credentialFromResult(result)
+      addLog(`[Calendar] Credential extracted. Has accessToken: ${!!credential?.accessToken}`)
       if (credential?.accessToken) {
+        addLog(`[Calendar] accessToken received, attempting to save...`)
         saveCalendarToken(credential.accessToken)
         setCalendarToken(credential.accessToken)
+
+        // Save to Firestore for backend refresh token flow
+        if (user) {
+          try {
+            const { db } = await import('@/services/firebase')
+            await db.collection('user_calendar').doc(user.uid).set({
+              accessToken: credential.accessToken,
+              accessTokenExpiresAt: Date.now() + 55 * 60 * 1000,
+              refreshToken: result.credential.refreshToken || null,
+              email: user.email,
+              connectedAt: new Date(),
+            }, { merge: true })
+            addLog(`[Calendar] Refresh token saved to Firestore`)
+          } catch (err) {
+            addLog(`[Calendar] Warning: Could not save refresh token - ${err.message}`)
+          }
+        }
+
+        addLog(`[Calendar] State updated, connect complete`)
         return true
       }
-      console.warn('No accessToken in credential', credential)
+      addLog(`[Calendar] No accessToken in credential!`)
       return false
     } catch (err) {
       const msg = err.message || err.code || 'Unknown error'
+      addLog(`[Calendar] Connect failed: ${msg}`)
       console.error('Calendar popup error:', msg, err)
       toast.error(`Calendar connect failed: ${msg}`, { duration: 5000 })
       return false
+    } finally {
+      connectingRef.current = false
     }
   }
 

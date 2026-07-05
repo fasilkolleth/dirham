@@ -8,7 +8,7 @@ import { Modal } from '@/components/ui/Modal'
 import { Input, Select } from '@/components/ui/Input'
 import { CategoryIcon } from '@/components/shared/CategoryIcon'
 import { useSettings } from '@/hooks/useSettings'
-import { useAuth } from '@/context/AuthContext'
+import { useAuth, calendarDebugLogs } from '@/context/AuthContext'
 import { useApp } from '@/context/AppContext'
 import { useCalendarSync } from '@/hooks/useCalendarSync'
 import { MAX_EARLY_REMINDER_DAYS } from '@/services/googleCalendar'
@@ -87,6 +87,7 @@ export default function SettingsPage() {
     calendarReminderTime:   settings.calendarReminderTime   ?? '09:00',
   })
   const [settingsDirty, setSettingsDirty] = useState(false)
+  const [showDebugLogs, setShowDebugLogs] = useState(false)
 
   useEffect(() => {
     setThresholds({
@@ -580,6 +581,48 @@ export default function SettingsPage() {
                 </button>
               </CardContent>
             </Card>
+          </section>
+
+          {/* Debug Logs */}
+          <section className="md:col-span-2">
+            <button
+              onClick={() => setShowDebugLogs(!showDebugLogs)}
+              className="w-full text-xs text-[var(--text-3)] hover:text-[var(--text-2)] transition-colors"
+            >
+              {showDebugLogs ? '▼ Hide' : '▶ Show'} Calendar Debug Logs
+            </button>
+            {showDebugLogs && (
+              <Card className="mt-2">
+                <CardContent className="pt-3 pb-3">
+                  <div
+                    style={{
+                      background: 'var(--surface-2)',
+                      borderRadius: '8px',
+                      padding: '8px',
+                      fontFamily: 'monospace',
+                      fontSize: '11px',
+                      color: 'var(--text-2)',
+                      maxHeight: '300px',
+                      overflowY: 'auto',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      lineHeight: '1.4',
+                    }}
+                  >
+                    {calendarDebugLogs.length === 0 ? 'No logs yet' : calendarDebugLogs.join('\n')}
+                  </div>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(calendarDebugLogs.join('\n'))
+                      toast.success('Logs copied to clipboard')
+                    }}
+                    className="mt-2 w-full text-xs bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[var(--text-2)] py-2 rounded transition-colors"
+                  >
+                    Copy logs
+                  </button>
+                </CardContent>
+              </Card>
+            )}
           </section>
 
           <p className="md:col-span-2 text-xs text-[var(--text-3)] text-center pb-4">Dirham v1.9</p>

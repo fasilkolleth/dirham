@@ -129,7 +129,7 @@ export default function App() {
             <UpdateBanner />
             <AppRoutes />
             <Toaster
-              position="top-center"
+              position="bottom-center"
               toastOptions={{
                 duration: 2500,
                 style: {
@@ -138,6 +138,7 @@ export default function App() {
                   color: '#FFFFFF',
                   fontSize: '14px',
                   fontWeight: 500,
+                  marginBottom: 'env(safe-area-inset-bottom, 0px)',
                 },
               }}
             />
