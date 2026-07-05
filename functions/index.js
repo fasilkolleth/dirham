@@ -4,10 +4,96 @@ const https = require('https')
 
 admin.initializeApp()
 
-// Exchange a stored refresh token for a new access token
-// Called by the client when the access token is about to expire
+function getOAuthCredentials() {
+  const clientId = process.env.GOOGLE_CLIENT_ID
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET
+  if (!clientId || !clientSecret) {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'Google OAuth credentials not configured on the server (functions/.env)'
+    )
+  }
+  return { clientId, clientSecret }
+}
+
+// POSTs a form-encoded body to Google's OAuth token endpoint and returns the
+// full parsed JSON response (access_token, refresh_token, expires_in, ...).
+function postToGoogleTokenEndpoint(params) {
+  return new Promise((resolve, reject) => {
+    const postData = new URLSearchParams(params).toString()
+    const req = https.request(
+      {
+        hostname: 'oauth2.googleapis.com',
+        path: '/token',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(postData),
+        },
+      },
+      (res) => {
+        let data = ''
+        res.on('data', (chunk) => { data += chunk })
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data)
+            if (parsed.error) reject(new Error(parsed.error_description || parsed.error))
+            else resolve(parsed)
+          } catch {
+            reject(new Error('Failed to parse Google token response'))
+          }
+        })
+      }
+    )
+    req.on('error', reject)
+    req.write(postData)
+    req.end()
+  })
+}
+
+// Exchange the one-time authorization `code` (from the manual OAuth redirect
+// in AuthContext.jsx) for an access token + refresh token. The refresh token
+// is stored server-side — it's never sent to the client.
+exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
+  }
+  const { code, redirectUri } = data
+  if (!code || !redirectUri) {
+    throw new functions.https.HttpsError('invalid-argument', 'Missing code or redirectUri')
+  }
+
+  const { clientId, clientSecret } = getOAuthCredentials()
+
+  try {
+    const tokens = await postToGoogleTokenEndpoint({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    })
+
+    if (!tokens.refresh_token) {
+      throw new Error('Google did not return a refresh token. In your Google Account, remove this app\'s access under "Third-party access" and try connecting again.')
+    }
+
+    await admin.firestore().collection('user_calendar').doc(context.auth.uid).set({
+      refreshToken: tokens.refresh_token,
+      email: context.auth.token.email || null,
+      connectedAt: new Date(),
+    }, { merge: true })
+
+    return { accessToken: tokens.access_token }
+  } catch (err) {
+    console.error('exchangeCalendarCode error:', err)
+    throw new functions.https.HttpsError('internal', err.message || 'Failed to exchange authorization code')
+  }
+})
+
+// Exchange a stored refresh token for a new access token — called by the
+// client when the current access token is about to expire.
 exports.refreshCalendarToken = functions.https.onCall(async (data, context) => {
-  // Require authentication
   if (!context.auth) {
     throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
   }
@@ -16,31 +102,26 @@ exports.refreshCalendarToken = functions.https.onCall(async (data, context) => {
   const db = admin.firestore()
 
   try {
-    // Get the stored refresh token from Firestore
     const userCalendarDoc = await db.collection('user_calendar').doc(userId).get()
-    if (!userCalendarDoc.exists) {
+    const refreshToken = userCalendarDoc.data()?.refreshToken
+    if (!refreshToken) {
       throw new functions.https.HttpsError('not-found', 'No calendar token stored. Connect to Google Calendar first.')
     }
 
-    const refreshToken = userCalendarDoc.data()?.refreshToken
-    if (!refreshToken) {
-      throw new functions.https.HttpsError('not-found', 'No refresh token found')
-    }
-
-    // Exchange refresh token for new access token via Google's token endpoint
-    const newAccessToken = await getNewAccessToken(refreshToken)
-
-    // Update the access token expiry in Firestore
-    await db.collection('user_calendar').doc(userId).update({
-      accessTokenExpiresAt: Date.now() + 55 * 60 * 1000, // 55 min from now
-      lastRefresh: new Date(),
+    const { clientId, clientSecret } = getOAuthCredentials()
+    const tokens = await postToGoogleTokenEndpoint({
+      refresh_token: refreshToken,
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: 'refresh_token',
     })
 
-    return { accessToken: newAccessToken }
+    return { accessToken: tokens.access_token }
   } catch (err) {
     console.error('Error refreshing calendar token:', err)
 
-    // If refresh token is invalid/expired, user needs to reconnect
+    if (err instanceof functions.https.HttpsError) throw err
+
     if (err.message?.includes('invalid_grant')) {
       await db.collection('user_calendar').doc(userId).delete()
       throw new functions.https.HttpsError('failed-precondition', 'Calendar connection expired. Please reconnect in Settings.')
@@ -49,54 +130,3 @@ exports.refreshCalendarToken = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('internal', err.message || 'Failed to refresh token')
   }
 })
-
-// Exchange refresh token for access token via Google OAuth
-function getNewAccessToken(refreshToken) {
-  return new Promise((resolve, reject) => {
-    const clientId = process.env.GOOGLE_CLIENT_ID
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET
-
-    if (!clientId || !clientSecret) {
-      reject(new Error('Google OAuth credentials not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Firebase functions environment.'))
-      return
-    }
-
-    const postData = JSON.stringify({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token',
-    })
-
-    const options = {
-      hostname: 'oauth2.googleapis.com',
-      path: '/token',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(postData),
-      },
-    }
-
-    const req = https.request(options, (res) => {
-      let data = ''
-      res.on('data', (chunk) => { data += chunk })
-      res.on('end', () => {
-        try {
-          const parsed = JSON.parse(data)
-          if (parsed.error) {
-            reject(new Error(parsed.error_description || parsed.error))
-          } else {
-            resolve(parsed.access_token)
-          }
-        } catch (e) {
-          reject(new Error('Failed to parse Google response'))
-        }
-      })
-    })
-
-    req.on('error', reject)
-    req.write(postData)
-    req.end()
-  })
-}

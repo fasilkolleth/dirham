@@ -21,8 +21,15 @@ function addLog(msg) {
 
 const ALLOWED_EMAIL = import.meta.env.VITE_ALLOWED_EMAIL || null
 const CALENDAR_TOKEN_KEY = 'gcal_token'
+const CALENDAR_STATE_KEY = 'gcal_oauth_state'
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
 const REFRESH_MARGIN_MS = 5 * 60 * 1000 // silently refresh once < 5 min left
+
+// Google Web Client ID, from the same OAuth client Firebase Auth uses
+// (Google Cloud Console -> APIs & Services -> Credentials). Public value,
+// safe to expose client-side — pairs with a secret that stays server-side.
+const CALENDAR_CLIENT_ID = import.meta.env.VITE_GOOGLE_CALENDAR_CLIENT_ID
+export const CALENDAR_REDIRECT_URI = `${window.location.origin}/oauth/calendar-callback`
 
 function saveCalendarToken(token) {
   // Google OAuth tokens last 1 hour — store with 55 min expiry to be safe
@@ -169,54 +176,56 @@ export function AuthProvider({ children }) {
   }
 
   // Called from Settings when the token has expired or Calendar was not
-  // authorised during the original sign-in.
-  const connectGoogleCalendar = async () => {
+  // authorised during the original sign-in. Bypasses the Firebase Auth SDK
+  // entirely — a raw Google OAuth "authorization code" redirect is the only
+  // flow that actually returns a refresh token; signInWithPopup/Redirect via
+  // firebase/auth never exposes one to client code. Google redirects back to
+  // /oauth/calendar-callback, which calls handleCalendarCodeExchange below.
+  const connectGoogleCalendar = () => {
+    const state = Math.random().toString(36).slice(2) + Date.now().toString(36)
+    sessionStorage.setItem(CALENDAR_STATE_KEY, state)
+
+    const params = new URLSearchParams({
+      client_id: CALENDAR_CLIENT_ID,
+      redirect_uri: CALENDAR_REDIRECT_URI,
+      response_type: 'code',
+      scope: CALENDAR_SCOPE,
+      access_type: 'offline',
+      prompt: 'consent',
+      login_hint: auth.currentUser?.email || '',
+      state,
+    })
+    addLog('[Calendar] Redirecting to Google OAuth consent screen...')
+    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`
+  }
+
+  // Called by CalendarCallbackPage once Google redirects back with ?code=.
+  // Verifies the CSRF state, then hands the code to the Cloud Function that
+  // exchanges it server-side for an access token + refresh token.
+  const handleCalendarCodeExchange = async (code, returnedState) => {
+    const expectedState = sessionStorage.getItem(CALENDAR_STATE_KEY)
+    sessionStorage.removeItem(CALENDAR_STATE_KEY)
+    if (!returnedState || returnedState !== expectedState) {
+      addLog('[Calendar] OAuth state mismatch, rejecting callback')
+      return false
+    }
+
     connectingRef.current = true
     try {
-      addLog('[Calendar] Connect button clicked, opening popup...')
-      const provider = new GoogleAuthProvider()
-      provider.addScope(CALENDAR_SCOPE)
-      provider.addScope('https://www.googleapis.com/auth/userinfo.email')
-      provider.setCustomParameters({
-        prompt: 'consent',
-        access_type: 'offline', // Request refresh token
-      })
-      const result = await signInWithPopup(auth, provider)
-      addLog(`[Calendar] Popup returned, got credential`)
-      const credential = GoogleAuthProvider.credentialFromResult(result)
-      addLog(`[Calendar] Credential extracted. Has accessToken: ${!!credential?.accessToken}`)
-      if (credential?.accessToken) {
-        addLog(`[Calendar] accessToken received, attempting to save...`)
-        saveCalendarToken(credential.accessToken)
-        setCalendarToken(credential.accessToken)
-
-        // Save to Firestore for backend refresh token flow
-        if (user) {
-          try {
-            const { db } = await import('@/services/firebase')
-            await db.collection('user_calendar').doc(user.uid).set({
-              accessToken: credential.accessToken,
-              accessTokenExpiresAt: Date.now() + 55 * 60 * 1000,
-              refreshToken: result.credential.refreshToken || null,
-              email: user.email,
-              connectedAt: new Date(),
-            }, { merge: true })
-            addLog(`[Calendar] Refresh token saved to Firestore`)
-          } catch (err) {
-            addLog(`[Calendar] Warning: Could not save refresh token - ${err.message}`)
-          }
-        }
-
-        addLog(`[Calendar] State updated, connect complete`)
+      addLog('[Calendar] Exchanging authorization code...')
+      const exchangeCalendarCode = httpsCallable(functions, 'exchangeCalendarCode')
+      const response = await exchangeCalendarCode({ code, redirectUri: CALENDAR_REDIRECT_URI })
+      if (response.data?.accessToken) {
+        addLog('[Calendar] Code exchange succeeded, calendar connected')
+        saveCalendarToken(response.data.accessToken)
+        setCalendarToken(response.data.accessToken)
         return true
       }
-      addLog(`[Calendar] No accessToken in credential!`)
+      addLog('[Calendar] Code exchange returned no accessToken')
       return false
     } catch (err) {
-      const msg = err.message || err.code || 'Unknown error'
-      addLog(`[Calendar] Connect failed: ${msg}`)
-      console.error('Calendar popup error:', msg, err)
-      toast.error(`Calendar connect failed: ${msg}`, { duration: 5000 })
+      const msg = err.message || 'Unknown error'
+      addLog(`[Calendar] Code exchange failed: ${msg}`)
       return false
     } finally {
       connectingRef.current = false
@@ -233,7 +242,7 @@ export function AuthProvider({ children }) {
     <AuthContext.Provider value={{
       user, loading, error,
       signInWithGoogle, logout,
-      calendarToken, connectGoogleCalendar,
+      calendarToken, connectGoogleCalendar, handleCalendarCodeExchange,
     }}>
       {children}
     </AuthContext.Provider>

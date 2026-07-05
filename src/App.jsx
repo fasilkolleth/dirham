@@ -13,6 +13,7 @@ const BudgetPage = lazy(() => import('@/pages/Budget'))
 const TrackersPage = lazy(() => import('@/pages/Trackers'))
 const PropertiesPage = lazy(() => import('@/pages/Properties'))
 const SettingsPage = lazy(() => import('@/pages/Settings'))
+const CalendarCallbackPage = lazy(() => import('@/pages/CalendarCallback'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -112,6 +113,7 @@ function AppRoutes() {
         <Route path="/trackers" element={<ProtectedRoute><TrackersPage /></ProtectedRoute>} />
         <Route path="/properties" element={<ProtectedRoute><PropertiesPage /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+        <Route path="/oauth/calendar-callback" element={<ProtectedRoute><CalendarCallbackPage /></ProtectedRoute>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {user && <DueChequesPrompt />}

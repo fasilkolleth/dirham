@@ -140,12 +140,11 @@ export default function SettingsPage() {
   const [connecting, setConnecting] = useState(false)
   const [syncing, setSyncing] = useState(false)
 
-  const handleConnectCalendar = async () => {
+  // Navigates away to Google's consent screen; result is handled by
+  // CalendarCallbackPage after the redirect back.
+  const handleConnectCalendar = () => {
     setConnecting(true)
-    const ok = await connectGoogleCalendar()
-    setConnecting(false)
-    if (ok) toast.success('Google Calendar connected!')
-    else toast.error('Could not connect Google Calendar.')
+    connectGoogleCalendar()
   }
 
   const handleSyncAll = async () => {
