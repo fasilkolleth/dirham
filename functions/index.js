@@ -55,17 +55,25 @@ function postToGoogleTokenEndpoint(params) {
 // in AuthContext.jsx) for an access token + refresh token. The refresh token
 // is stored server-side — it's never sent to the client.
 exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
-  }
-  const { code, redirectUri } = data
-  if (!code || !redirectUri) {
-    throw new functions.https.HttpsError('invalid-argument', 'Missing code or redirectUri')
-  }
-
-  const { clientId, clientSecret } = getOAuthCredentials()
+  console.log('exchangeCalendarCode invoked', {
+    hasAuth: !!context.auth,
+    hasCode: !!data?.code,
+    redirectUri: data?.redirectUri,
+    hasClientId: !!process.env.GOOGLE_CLIENT_ID,
+    hasClientSecret: !!process.env.GOOGLE_CLIENT_SECRET,
+  })
 
   try {
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'Must be logged in')
+    }
+    const { code, redirectUri } = data
+    if (!code || !redirectUri) {
+      throw new functions.https.HttpsError('invalid-argument', 'Missing code or redirectUri')
+    }
+
+    const { clientId, clientSecret } = getOAuthCredentials()
+
     const tokens = await postToGoogleTokenEndpoint({
       code,
       client_id: clientId,
@@ -84,9 +92,11 @@ exports.exchangeCalendarCode = functions.https.onCall(async (data, context) => {
       connectedAt: new Date(),
     }, { merge: true })
 
+    console.log('exchangeCalendarCode succeeded')
     return { accessToken: tokens.access_token }
   } catch (err) {
-    console.error('exchangeCalendarCode error:', err)
+    console.error('exchangeCalendarCode error:', err instanceof Error ? err.message : err)
+    if (err instanceof functions.https.HttpsError) throw err
     throw new functions.https.HttpsError('internal', err.message || 'Failed to exchange authorization code')
   }
 })
