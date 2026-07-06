@@ -135,7 +135,12 @@ export function AuthProvider({ children }) {
       }
       const stored = readStoredToken()
       if (!stored) {
-        addLog('[Calendar] No token stored, skipping refresh')
+        // No local access token (expired and cleared, or a fresh page load) —
+        // this is the normal case after reopening the app an hour+ later.
+        // Try the Cloud Function refresh; it uses the server-side refresh
+        // token in Firestore, not localStorage, so it still works here.
+        addLog('[Calendar] No local token, attempting refresh via stored refresh token')
+        silentlyRefreshCalendarToken()
         return
       }
       const timeLeft = stored.expiresAt - Date.now()
