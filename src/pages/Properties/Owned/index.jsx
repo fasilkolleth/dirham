@@ -1039,7 +1039,7 @@ function ChequeModal({ propId, currency, buildingName, open, onClose, editId, fo
 /* ── Maintenance Fee Section ─────────────────────────────────────────────── */
 const QUARTERS       = ['Q1', 'Q2', 'Q3', 'Q4']
 const QUARTER_LABELS = { Q1: 'Jan–Mar', Q2: 'Apr–Jun', Q3: 'Jul–Sep', Q4: 'Oct–Dec' }
-const BLANK_FEE_Q    = { year: String(new Date().getFullYear()), quarter: 'Q1', amount: '', datePaid: '', receiptRef: '', status: 'pending' }
+const BLANK_FEE_Q    = { year: String(new Date().getFullYear()), quarter: 'Q1', amount: '', datePaid: '', receiptRef: '', receiptUrl: '', status: 'pending' }
 
 /* ── Owned Documents Hub — identical pattern to Rented DocumentsHub ─────────── */
 function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
@@ -1101,9 +1101,10 @@ function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
 }
 
 function MaintenanceFeeSection({ propId, currency }) {
-  const [showForm, setShowForm] = useState(false)
-  const [editId, setEditId]     = useState(null)
-  const [form, setForm]         = useState(BLANK_FEE_Q)
+  const [showForm, setShowForm]   = useState(false)
+  const [editId, setEditId]       = useState(null)
+  const [form, setForm]           = useState(BLANK_FEE_Q)
+  const [receiptBusy, setReceiptBusy] = useState(false)
   const { fees, addMutation, updateMutation, deleteMutation } = useMaintenanceFees(propId)
 
   const byYear = fees.reduce((acc, f) => {
@@ -1117,7 +1118,7 @@ function MaintenanceFeeSection({ propId, currency }) {
 
   const openAdd  = () => { setForm(BLANK_FEE_Q); setEditId(null); setShowForm(true) }
   const openEdit = (f) => {
-    setForm({ year: String(f.year || ''), quarter: f.quarter || 'Q1', amount: String(f.amount || ''), datePaid: toDateInput(f.datePaid), receiptRef: f.receiptRef || '', status: f.status || 'pending' })
+    setForm({ year: String(f.year || ''), quarter: f.quarter || 'Q1', amount: String(f.amount || ''), datePaid: toDateInput(f.datePaid), receiptRef: f.receiptRef || '', receiptUrl: f.receiptUrl || '', status: f.status || 'pending' })
     setEditId(f.id); setShowForm(true)
   }
   const handleSave = async () => {
@@ -1125,6 +1126,24 @@ function MaintenanceFeeSection({ propId, currency }) {
     if (editId) await updateMutation.mutateAsync({ id: editId, data })
     else await addMutation.mutateAsync(data)
     setShowForm(false); setEditId(null); toast.success('Saved')
+  }
+  const handleReceiptPick = async (file) => {
+    setReceiptBusy(true)
+    try {
+      const oldUrl = form.receiptUrl
+      const { url } = await uploadPropertyFile('owned', propId, `maintenance/${form.year}_${form.quarter}`, file)
+      if (oldUrl) deleteFileByUrl(oldUrl)
+      setForm(f => ({ ...f, receiptUrl: url }))
+    } catch (err) { console.error(err); toast.error('Upload failed') }
+    finally { setReceiptBusy(false) }
+  }
+  const handleReceiptDelete = async () => {
+    setReceiptBusy(true)
+    try {
+      await deleteFileByUrl(form.receiptUrl)
+      setForm(f => ({ ...f, receiptUrl: '' }))
+    } catch (err) { console.error(err); toast.error('Delete failed') }
+    finally { setReceiptBusy(false) }
   }
 
   return (
@@ -1191,8 +1210,12 @@ function MaintenanceFeeSection({ propId, currency }) {
             <Input label="Date Paid" type="date" value={form.datePaid} onChange={e => setForm(f => ({ ...f, datePaid: e.target.value }))} />
             <Input label="Receipt Ref" value={form.receiptRef} onChange={e => setForm(f => ({ ...f, receiptRef: e.target.value }))} />
           </div>
+          <div>
+            <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 600, color: 'var(--text-2)' }}>Receipt File</p>
+            <DocSlot url={form.receiptUrl} label="Receipt" busy={receiptBusy} onPick={handleReceiptPick} onDelete={handleReceiptDelete} />
+          </div>
           <div className="flex gap-3">
-            {editId && <Button variant="destructive" onClick={async () => { await deleteMutation.mutateAsync(editId); setShowForm(false); setEditId(null); toast.success('Removed') }} className="flex-1">Delete</Button>}
+            {editId && <Button variant="destructive" onClick={async () => { if (form.receiptUrl) deleteFileByUrl(form.receiptUrl); await deleteMutation.mutateAsync(editId); setShowForm(false); setEditId(null); toast.success('Removed') }} className="flex-1">Delete</Button>}
             <Button onClick={handleSave} className="flex-1">Save</Button>
           </div>
         </div>
