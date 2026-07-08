@@ -12,7 +12,7 @@ import { Modal, ConfirmModal } from '@/components/ui/Modal'
 import { Input, Select, Textarea } from '@/components/ui/Input'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { useOwnedProperties, useOwnedCheques, useMaintenanceFees, useTenantHistory, useOwnedDocuments, useOwnedHistoryDocuments } from '@/hooks/useProperties'
-import { addOwnedHistoryDocument, deleteOwnedChequeRecord, deleteOwnedDocument } from '@/services/firestore'
+import { addOwnedHistoryDocument, deleteOwnedChequeRecord, deleteOwnedDocument, adjustAccountBalance } from '@/services/firestore'
 import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useApp } from '@/context/AppContext'
 import { useCalendarSync } from '@/hooks/useCalendarSync'
@@ -1039,7 +1039,27 @@ function ChequeModal({ propId, currency, buildingName, open, onClose, editId, fo
 /* ── Maintenance Fee Section ─────────────────────────────────────────────── */
 const QUARTERS       = ['Q1', 'Q2', 'Q3', 'Q4']
 const QUARTER_LABELS = { Q1: 'Jan–Mar', Q2: 'Apr–Jun', Q3: 'Jul–Sep', Q4: 'Oct–Dec' }
-const BLANK_FEE_Q    = { year: String(new Date().getFullYear()), quarter: 'Q1', amount: '', datePaid: '', receiptRef: '', receiptUrl: '', status: 'pending' }
+const BLANK_FEE_Q    = { year: String(new Date().getFullYear()), quarter: 'Q1', amount: '', datePaid: '', receiptRef: '', receiptUrl: '', accountId: '', status: 'pending' }
+
+// Debit the chosen account when (and only when) a fee is marked paid, reconciling
+// against whatever was last posted so edits / status flips / deletes stay exact.
+// Mirrors reconcileChequePosting/reverseChequePosting in utils/chequePosting.js,
+// just keyed off status 'paid' instead of 'cleared'.
+async function reconcileFeePosting({ prev, next, sourceId, label }) {
+  const prevAcc = prev?.postedAccountId || ''
+  const prevAmt = Number(prev?.postedAmount) || 0
+  const nextAcc = (next.status === 'paid' && next.accountId) ? next.accountId : ''
+  const nextAmt = nextAcc ? (Number(next.amount) || 0) : 0
+  if (prevAcc === nextAcc && prevAmt === nextAmt) return { postedAccountId: nextAcc, postedAmount: nextAmt }
+  if (prevAcc && prevAmt) await adjustAccountBalance(prevAcc, prevAmt, { reason: `${label} reversed`, sourceType: 'maintenance_fee', sourceId })
+  if (nextAcc && nextAmt) await adjustAccountBalance(nextAcc, -nextAmt, { reason: label, sourceType: 'maintenance_fee', sourceId })
+  return { postedAccountId: nextAcc, postedAmount: nextAmt }
+}
+async function reverseFeePosting({ fee, sourceId, label }) {
+  const acc = fee?.postedAccountId || ''
+  const amt = Number(fee?.postedAmount) || 0
+  if (acc && amt) await adjustAccountBalance(acc, amt, { reason: `${label} removed`, sourceType: 'maintenance_fee', sourceId })
+}
 
 /* ── Owned Documents Hub — identical pattern to Rented DocumentsHub ─────────── */
 function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
@@ -1106,6 +1126,8 @@ function MaintenanceFeeSection({ propId, currency }) {
   const [form, setForm]           = useState(BLANK_FEE_Q)
   const [receiptBusy, setReceiptBusy] = useState(false)
   const { fees, addMutation, updateMutation, deleteMutation } = useMaintenanceFees(propId)
+  const { accounts: allAccounts } = useBankAccounts()
+  const accounts = allAccounts.filter(a => normCurrency(a.currency) === currency)
 
   const byYear = fees.reduce((acc, f) => {
     const y = f.year || new Date(f.date || Date.now()).getFullYear()
@@ -1118,13 +1140,21 @@ function MaintenanceFeeSection({ propId, currency }) {
 
   const openAdd  = () => { setForm(BLANK_FEE_Q); setEditId(null); setShowForm(true) }
   const openEdit = (f) => {
-    setForm({ year: String(f.year || ''), quarter: f.quarter || 'Q1', amount: String(f.amount || ''), datePaid: toDateInput(f.datePaid), receiptRef: f.receiptRef || '', receiptUrl: f.receiptUrl || '', status: f.status || 'pending' })
+    setForm({ year: String(f.year || ''), quarter: f.quarter || 'Q1', amount: String(f.amount || ''), datePaid: toDateInput(f.datePaid), receiptRef: f.receiptRef || '', receiptUrl: f.receiptUrl || '', accountId: f.accountId || '', status: f.status || 'pending' })
     setEditId(f.id); setShowForm(true)
   }
   const handleSave = async () => {
-    const data = { ...form, year: Number(form.year), amount: Number(form.amount) || 0 }
-    if (editId) await updateMutation.mutateAsync({ id: editId, data })
-    else await addMutation.mutateAsync(data)
+    const next  = { ...form, year: Number(form.year), amount: Number(form.amount) || 0 }
+    const label = `Maintenance fee ${next.quarter} ${next.year}`
+    if (editId) {
+      const prev   = fees.find(f => f.id === editId)
+      const posted = await reconcileFeePosting({ prev, next, sourceId: editId, label })
+      await updateMutation.mutateAsync({ id: editId, data: { ...next, ...posted } })
+    } else {
+      const docRef = await addMutation.mutateAsync({ ...next, postedAmount: 0, postedAccountId: '' })
+      const posted = await reconcileFeePosting({ prev: null, next, sourceId: docRef.id, label })
+      if (posted.postedAmount) await updateMutation.mutateAsync({ id: docRef.id, data: posted })
+    }
     setShowForm(false); setEditId(null); toast.success('Saved')
   }
   const handleReceiptPick = async (file) => {
@@ -1206,6 +1236,13 @@ function MaintenanceFeeSection({ propId, currency }) {
             <option value="paid">Paid</option>
             <option value="pending">Pending</option>
           </Select>
+          {accounts.length > 0 && (
+            <Select label="Pay from account" hint="Deducted from this account's balance while status is Paid."
+              value={form.accountId} onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}>
+              <option value="">— none —</option>
+              {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
+            </Select>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Input label="Date Paid" type="date" value={form.datePaid} onChange={e => setForm(f => ({ ...f, datePaid: e.target.value }))} />
             <Input label="Receipt Ref" value={form.receiptRef} onChange={e => setForm(f => ({ ...f, receiptRef: e.target.value }))} />
@@ -1215,7 +1252,13 @@ function MaintenanceFeeSection({ propId, currency }) {
             <DocSlot url={form.receiptUrl} label="Receipt" busy={receiptBusy} onPick={handleReceiptPick} onDelete={handleReceiptDelete} />
           </div>
           <div className="flex gap-3">
-            {editId && <Button variant="destructive" onClick={async () => { if (form.receiptUrl) deleteFileByUrl(form.receiptUrl); await deleteMutation.mutateAsync(editId); setShowForm(false); setEditId(null); toast.success('Removed') }} className="flex-1">Delete</Button>}
+            {editId && <Button variant="destructive" onClick={async () => {
+              if (form.receiptUrl) deleteFileByUrl(form.receiptUrl)
+              const fee = fees.find(f => f.id === editId)
+              await reverseFeePosting({ fee, sourceId: editId, label: `Maintenance fee ${fee?.quarter} ${fee?.year}` })
+              await deleteMutation.mutateAsync(editId)
+              setShowForm(false); setEditId(null); toast.success('Removed')
+            }} className="flex-1">Delete</Button>}
             <Button onClick={handleSave} className="flex-1">Save</Button>
           </div>
         </div>
