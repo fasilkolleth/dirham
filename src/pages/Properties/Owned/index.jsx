@@ -1138,7 +1138,7 @@ function MaintenanceFeeSection({ propId, currency }) {
   const years     = Object.keys(byYear).sort((a, b) => b - a)
   const totalPaid = fees.filter(f => f.status === 'paid').reduce((s, f) => s + (f.amount || 0), 0)
 
-  const openAdd  = () => { setForm(BLANK_FEE_Q); setEditId(null); setShowForm(true) }
+  const openAdd  = (year, quarter) => { setForm({ ...BLANK_FEE_Q, ...(year ? { year: String(year) } : {}), ...(quarter ? { quarter } : {}) }); setEditId(null); setShowForm(true) }
   const openEdit = (f) => {
     setForm({ year: String(f.year || ''), quarter: f.quarter || 'Q1', amount: String(f.amount || ''), datePaid: toDateInput(f.datePaid), receiptRef: f.receiptRef || '', receiptUrl: f.receiptUrl || '', accountId: f.accountId || '', status: f.status || 'pending' })
     setEditId(f.id); setShowForm(true)
@@ -1183,7 +1183,7 @@ function MaintenanceFeeSection({ propId, currency }) {
           <p style={{ margin: '0 0 2px', fontSize: 10, fontWeight: 700, color: 'var(--label)', textTransform: 'uppercase', letterSpacing: '0.09em' }}>Maintenance</p>
           {totalPaid > 0 && <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--success)' }}>{formatCurrencySmart(totalPaid, currency)} paid</p>}
         </div>
-        <button onClick={openAdd} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 11px', borderRadius: 8, fontSize: 12, fontWeight: 700, background: 'var(--warning)', color: '#fff', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
+        <button onClick={() => openAdd()} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 11px', borderRadius: 8, fontSize: 12, fontWeight: 700, background: 'var(--warning)', color: '#fff', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
           <Plus size={12} strokeWidth={2.5} /> Add
         </button>
       </div>
@@ -1200,8 +1200,8 @@ function MaintenanceFeeSection({ propId, currency }) {
                 {QUARTERS.map(q => {
                   const fee = byYear[year]?.[q]
                   return (
-                    <div key={q} onClick={() => fee ? openEdit(fee) : null}
-                      style={{ borderRadius: 10, padding: '10px 8px', textAlign: 'center', cursor: fee ? 'pointer' : 'default',
+                    <div key={q} onClick={() => fee ? openEdit(fee) : openAdd(year, q)}
+                      style={{ borderRadius: 10, padding: '10px 8px', textAlign: 'center', cursor: 'pointer',
                         background: fee?.status === 'paid' ? 'var(--success-bg)' : fee ? 'var(--warning-bg)' : 'var(--surface-2)',
                         border: `1px ${fee ? 'solid' : 'dashed'} ${fee?.status === 'paid' ? 'var(--success-border)' : fee ? 'var(--warning-border)' : 'var(--border)'}` }}>
                       <p style={{ margin: 0, fontSize: 11, fontWeight: 700, color: 'var(--text-1)' }}>{q}</p>
