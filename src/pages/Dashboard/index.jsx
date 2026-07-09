@@ -4,11 +4,10 @@ import {
   Plus, RotateCcw, CreditCard, BarChart2, ArrowUpRight,
   TrendingUp, TrendingDown, Building2, Sparkles, Moon, Sun,
   ChevronRight, Landmark, BellOff, CalendarClock,
-  Receipt, FileText, Users, Clock,
+  Receipt, FileText, Users, Clock, Search,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { BankLogo } from '@/components/shared/BankLogo'
-import { AIChat } from './AIChat'
 import { NotificationsPanel } from './NotificationsPanel'
 import { useApp } from '@/context/AppContext'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
@@ -81,12 +80,11 @@ function buildCallout(sorted) {
    Component
 ───────────────────────────────────────────────────────────────────────── */
 export default function DashboardPage() {
-  const [showChat, setShowChat]                   = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
   const navigate = useNavigate()
 
   const { user, calendarToken }  = useAuth()
-  const { settings, activeCurrency, setActiveCurrency, theme, toggleTheme } = useApp()
+  const { settings, activeCurrency, setActiveCurrency, theme, toggleTheme, setSearchOpen, openChat } = useApp()
 
   /* ── data ───────────────────────────────────────────────────────────── */
   const { accounts: allAccounts } = useBankAccounts()
@@ -286,10 +284,10 @@ export default function DashboardPage() {
               style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 12, background: 'var(--surface)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', cursor: 'pointer' }}>
               {theme === 'dark' ? <Sun size={17} strokeWidth={1.8} /> : <Moon size={17} strokeWidth={1.8} />}
             </button>
-            <button onClick={() => setShowChat(true)}
+            <button onClick={() => setSearchOpen(true)}
               style={{ flex: 1, height: 42, display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow-card)', color: 'var(--text-3)', fontSize: 13, cursor: 'pointer' }}>
-              <Sparkles size={15} color="var(--accent)" strokeWidth={1.8} />
-              <span>Ask AI…</span>
+              <Search size={15} color="var(--accent)" strokeWidth={1.8} />
+              <span>Search…</span>
             </button>
           </div>
         </div>
@@ -318,10 +316,10 @@ export default function DashboardPage() {
               style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 12, background: 'var(--surface)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', cursor: 'pointer' }}>
               {theme === 'dark' ? <Sun size={18} strokeWidth={1.8} /> : <Moon size={18} strokeWidth={1.8} />}
             </button>
-            <button onClick={() => setShowChat(true)}
+            <button onClick={() => setSearchOpen(true)}
               style={{ display: 'flex', alignItems: 'center', gap: 9, height: 42, padding: '0 16px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow-card)', width: 260, cursor: 'pointer', color: 'var(--text-3)', fontSize: 13.5 }}>
-              <Sparkles size={16} color="var(--accent)" strokeWidth={1.8} />
-              <span>Ask AI anything…</span>
+              <Search size={16} color="var(--accent)" strokeWidth={1.8} />
+              <span>Search anything…</span>
               <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: 'var(--text-3)', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 6px' }}>⌘K</span>
             </button>
           </div>
@@ -418,7 +416,7 @@ export default function DashboardPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
               {QUICK_ACTIONS.map(a => <QuickActionTile key={a.label} {...a} />)}
             </div>
-            <button onClick={() => setShowChat(true)}
+            <button onClick={() => openChat()}
               style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '13px 14px', width: '100%', background: '#F3EEFF', borderRadius: 13, border: 'none', cursor: 'pointer', transition: 'opacity .15s' }}
               className="hover:opacity-90 active:scale-[0.98]">
               <span style={{ width: 34, height: 34, borderRadius: 10, background: '#6F53FF', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -565,7 +563,6 @@ export default function DashboardPage() {
 
       </div>
 
-      {showChat && <AIChat onClose={() => setShowChat(false)} />}
       {showNotifications && <NotificationsPanel onClose={() => setShowNotifications(false)} />}
     </Layout>
   )

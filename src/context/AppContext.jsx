@@ -63,8 +63,32 @@ export function AppProvider({ children }) {
 
   const toggleTheme = () => setTheme(t => t === 'light' ? 'dark' : 'light')
 
+  // Global command-palette search (⌘K) and the AI assistant it can fall back
+  // to — centralized here so any screen or shortcut can trigger either.
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [chatState, setChatState] = useState({ open: false, question: '' })
+  const openChat = useCallback((question = '') => {
+    setChatState({ open: true, question })
+    setSearchOpen(false)
+  }, [])
+  const closeChat = useCallback(() => setChatState({ open: false, question: '' }), [])
+
+  useEffect(() => {
+    const handler = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen(v => !v)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
   return (
-    <AppContext.Provider value={{ settings, setSettings, theme, toggleTheme, activeCurrency, setActiveCurrency, loadSettings }}>
+    <AppContext.Provider value={{
+      settings, setSettings, theme, toggleTheme, activeCurrency, setActiveCurrency, loadSettings,
+      searchOpen, setSearchOpen, chatState, openChat, closeChat,
+    }}>
       {children}
     </AppContext.Provider>
   )

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
 import OwnedPropertySection from './Owned'
@@ -10,7 +11,17 @@ const TABS = [
 ]
 
 export default function PropertiesPage() {
-  const [tab, setTab] = useState('owned')
+  const location = useLocation()
+  const initialTab = TABS.some(t => t.id === location.state?.tab) ? location.state.tab : 'owned'
+  const [tab, setTab] = useState(initialTab)
+
+  // Re-sync when navigated here again with a new target tab (e.g. from global
+  // search), adjusted during render per React's "adjusting state on prop change" pattern.
+  const [syncedKey, setSyncedKey] = useState(location.key)
+  if (location.key !== syncedKey) {
+    setSyncedKey(location.key)
+    if (TABS.some(t => t.id === location.state?.tab)) setTab(location.state.tab)
+  }
 
   return (
     <Layout>

@@ -20,6 +20,16 @@ export default function TrackersPage() {
   const [tab, setTab] = useState(initialTab)
   const tabRefs = useRef({})
 
+  // Re-sync tab when navigated here again with a new target tab (e.g. from
+  // global search) while already mounted on this route — location.state
+  // changes but the component doesn't remount, so the initial-state trick alone misses it.
+  // Adjusted during render (not in an effect) per React's "adjusting state on prop change" pattern.
+  const [syncedKey, setSyncedKey] = useState(location.key)
+  if (location.key !== syncedKey) {
+    setSyncedKey(location.key)
+    if (TABS.some(t => t.id === location.state?.tab)) setTab(location.state.tab)
+  }
+
   // Auto-scroll active tab into view when it changes (fixes clipping on mobile)
   useEffect(() => {
     tabRefs.current[tab]?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })

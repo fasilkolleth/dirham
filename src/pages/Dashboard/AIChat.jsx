@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Send, Bot, X } from 'lucide-react'
 import { askFinancialQuestion, buildFinancialContext } from '@/services/ai'
@@ -8,13 +8,14 @@ import { useLending } from '@/hooks/useLending'
 import { useOwnedProperties, useRentedProperties } from '@/hooks/useProperties'
 import { useBudget } from '@/hooks/useBudget'
 
-export function AIChat({ onClose }) {
+export function AIChat({ onClose, initialQuestion }) {
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState([{
     role: 'assistant',
     text: "Hi! I'm your finance assistant. Ask me anything about your finances — budgets, EMIs, bank balances, loans, or property."
   }])
   const [loading, setLoading] = useState(false)
+  const askedInitial = useRef(false)
 
   const { emis } = useEMI()
   const { accounts } = useBankAccounts()
@@ -23,9 +24,9 @@ export function AIChat({ onClose }) {
   const { properties: rentedProperties } = useRentedProperties()
   const { budget } = useBudget()
 
-  const send = async () => {
-    if (!input.trim() || loading) return
-    const question = input.trim()
+  const send = async (question = input) => {
+    if (!question.trim() || loading) return
+    question = question.trim()
     setInput('')
     setMessages(prev => [...prev, { role: 'user', text: question }])
     setLoading(true)
@@ -39,6 +40,15 @@ export function AIChat({ onClose }) {
       setLoading(false)
     }
   }
+
+  // Arrives here from global search's "Ask AI: ..." fallback row — send it once.
+  useEffect(() => {
+    if (initialQuestion && !askedInitial.current) {
+      askedInitial.current = true
+      send(initialQuestion)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuestion])
 
   // Portal to <body> so the fixed panel is anchored to the viewport, not trapped
   // by any transformed/containing ancestor in the page tree (same as our Modals).
