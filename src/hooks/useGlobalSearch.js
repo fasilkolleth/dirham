@@ -70,7 +70,7 @@ export function useGlobalSearch(query) {
       entries.push({
         id: `lending-${l.id}`, type: 'lending', title: l.borrowerName || 'Lending',
         subtitle: `Lent · ${l.status === 'settled' ? 'Settled' : 'Active'}`,
-        amount: l.balanceRemaining, currency: l.currency,
+        amount: l.amountLent, currency: l.currency,
         route: '/trackers', navState: { tab: 'lending' },
       })
     }
@@ -79,7 +79,7 @@ export function useGlobalSearch(query) {
       entries.push({
         id: `borrowing-${b.id}`, type: 'borrowing', title: b.lenderName || 'Borrowing',
         subtitle: `Borrowed · ${b.status === 'settled' ? 'Settled' : 'Active'}`,
-        amount: b.balanceRemaining, currency: b.currency,
+        amount: b.amountBorrowed, currency: b.currency,
         route: '/trackers', navState: { tab: 'borrowing' },
       })
     }
