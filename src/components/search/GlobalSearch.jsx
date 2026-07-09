@@ -23,7 +23,9 @@ const TYPE_META = {
 export function GlobalSearch({ open, onClose }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [focused, setFocused] = useState(false)
   const inputRef = useRef(null)
+  const rowRefs = useRef({})
   const navigate = useNavigate()
   const { activeCurrency, openChat } = useApp()
 
@@ -32,8 +34,20 @@ export function GlobalSearch({ open, onClose }) {
   const deferredQuery = useDeferredValue(query)
   const results = useGlobalSearch(deferredQuery)
 
-  useEffect(() => { if (open) { setQuery(''); setActiveIndex(0) } }, [open])
-  useEffect(() => { setActiveIndex(0) }, [results.length])
+  // Reset on open and re-clamp the active row as results change — adjusted
+  // during render (not in an effect) per React's "adjusting state on prop change" pattern.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) { setQuery(''); setActiveIndex(0) }
+  }
+  const [prevResultsLength, setPrevResultsLength] = useState(results.length)
+  if (results.length !== prevResultsLength) {
+    setPrevResultsLength(results.length)
+    setActiveIndex(0)
+  }
+
+  useEffect(() => { rowRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' }) }, [activeIndex])
 
   const askAiRow = query.trim()
     ? { id: '__ask-ai', title: `Ask AI: "${query.trim()}"`, isAskAi: true }
@@ -72,42 +86,58 @@ export function GlobalSearch({ open, onClose }) {
   return (
     <Dialog.Root open={open} onOpenChange={(v) => !v && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 animate-fade-in" />
+        <Dialog.Overlay className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 animate-fade-in" />
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus() }}
           className={cn(
-            'fixed z-50 flex flex-col overflow-hidden',
-            'bg-[var(--surface)] border border-[var(--border)] shadow-[var(--shadow-xl)]',
-            'bottom-0 left-0 right-0 rounded-t-[var(--radius-2xl)] animate-slide-up max-h-[80dvh]',
+            'fixed z-50 flex flex-col overflow-hidden backdrop-blur-2xl',
+            'border border-[var(--border)] shadow-[0_24px_70px_rgba(0,0,0,0.28)]',
+            'bottom-0 left-0 right-0 rounded-t-[28px] animate-slide-up max-h-[80dvh]',
             'md:bottom-auto md:top-[14vh] md:left-1/2 md:-translate-x-1/2',
-            'md:w-full md:max-w-xl md:rounded-[var(--radius-xl)] md:animate-fade-in md:max-h-[64vh]',
+            'md:w-full md:max-w-xl md:rounded-[20px] md:animate-fade-in md:max-h-[64vh]',
           )}
+          style={{ background: 'color-mix(in srgb, var(--surface) 92%, transparent)' }}
         >
           <Dialog.Title className="sr-only">Search everything</Dialog.Title>
 
-          <div className="flex items-center gap-3 px-5 h-14 border-b border-[var(--border)] shrink-0">
-            <Search size={17} className="text-[var(--text-3)] shrink-0" />
+          <div
+            className={cn(
+              'flex items-center gap-3 px-5 h-16 shrink-0 transition-colors',
+              focused ? 'border-b border-[var(--border)]' : 'border-b border-transparent',
+            )}
+          >
+            <Search size={19} strokeWidth={2.2} className={cn('shrink-0 transition-colors', focused ? 'text-[var(--accent)]' : 'text-[var(--text-3)]')} />
             <input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Search budgets, EMIs, lending, borrowing, accounts, properties…"
-              className="flex-1 h-full bg-transparent outline-none text-sm text-[var(--text-1)] placeholder:text-[var(--text-3)]"
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              placeholder="Search anything…"
+              autoComplete="off"
+              spellCheck={false}
+              style={{ outline: 'none', boxShadow: 'none' }}
+              className="flex-1 h-full bg-transparent border-0 text-[15px] font-medium text-[var(--text-1)] placeholder:text-[var(--text-3)] placeholder:font-normal"
             />
-            <kbd className="hidden md:inline-block text-[11px] font-semibold text-[var(--text-3)] border border-[var(--border)] rounded-md px-1.5 py-0.5">esc</kbd>
+            <kbd className="hidden md:inline-block text-[11px] font-semibold text-[var(--text-3)] bg-[var(--surface-2)] rounded-md px-1.5 py-0.5">esc</kbd>
           </div>
 
           <div className="overflow-y-auto flex-1 py-2">
             {query.trim() === '' && (
-              <div className="px-5 py-10 text-center text-sm text-[var(--text-3)]">
-                Start typing to search across every module.
+              <div className="flex flex-col items-center gap-3 px-5 py-12 text-center">
+                <span className="w-11 h-11 rounded-full flex items-center justify-center" style={{ background: 'var(--surface-2)' }}>
+                  <Search size={18} className="text-[var(--text-3)]" />
+                </span>
+                <p className="text-[13px] text-[var(--text-3)] max-w-[240px]">
+                  Search budgets, EMIs, lending, borrowing, bank accounts and properties — all in one place.
+                </p>
               </div>
             )}
 
             {query.trim() !== '' && results.length === 0 && (
-              <div className="px-5 pt-6 pb-2 text-center text-sm text-[var(--text-3)]">
+              <div className="px-5 pt-8 pb-2 text-center text-sm text-[var(--text-3)]">
                 No matches in your data.
               </div>
             )}
@@ -121,17 +151,20 @@ export function GlobalSearch({ open, onClose }) {
                   </div>
                   {entries.map((entry) => {
                     rowCursor += 1
-                    const isActive = rowCursor === activeIndex
+                    const idx = rowCursor
+                    const isActive = idx === activeIndex
                     return (
                       <button
                         key={entry.id}
-                        onMouseEnter={() => setActiveIndex(rowCursor)}
+                        ref={(el) => { rowRefs.current[idx] = el }}
+                        onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => goTo(entry)}
                         className={cn(
-                          'w-full flex items-center gap-3 px-3 py-2.5 rounded-[var(--radius-md)] text-left transition-colors',
-                          isActive ? 'bg-[var(--surface-2)]' : 'hover:bg-[var(--surface-2)]',
+                          'relative w-full flex items-center gap-3 pl-3 pr-3 py-2.5 rounded-[12px] text-left transition-colors',
+                          isActive ? 'bg-[var(--surface-2)]' : 'hover:bg-[var(--surface-2)]/60',
                         )}
                       >
+                        {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: 'var(--accent)' }} />}
                         <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: `${meta.color}1A` }}>
                           <meta.Icon size={14} color={meta.color} strokeWidth={2} />
                         </span>
@@ -153,17 +186,20 @@ export function GlobalSearch({ open, onClose }) {
 
             {askAiRow && (() => {
               rowCursor += 1
-              const isActive = rowCursor === activeIndex
+              const idx = rowCursor
+              const isActive = idx === activeIndex
               return (
                 <div className="px-2 pt-1">
                   <button
-                    onMouseEnter={() => setActiveIndex(rowCursor)}
+                    ref={(el) => { rowRefs.current[idx] = el }}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => goTo(askAiRow)}
                     className={cn(
-                      'w-full flex items-center gap-3 px-3 py-2.5 rounded-[var(--radius-md)] text-left transition-colors',
-                      isActive ? 'bg-[var(--surface-2)]' : 'hover:bg-[var(--surface-2)]',
+                      'relative w-full flex items-center gap-3 pl-3 pr-3 py-2.5 rounded-[12px] text-left transition-colors',
+                      isActive ? 'bg-[var(--surface-2)]' : 'hover:bg-[var(--surface-2)]/60',
                     )}
                   >
+                    {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: 'var(--accent)' }} />}
                     <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'linear-gradient(135deg, #0062FF 0%, #7C3AED 100%)' }}>
                       <Sparkles size={14} color="#fff" strokeWidth={2} />
                     </span>
@@ -177,6 +213,14 @@ export function GlobalSearch({ open, onClose }) {
               )
             })()}
           </div>
+
+          {rows.length > 0 && (
+            <div className="hidden md:flex items-center gap-4 px-5 h-10 border-t border-[var(--border)] shrink-0 text-[11px] font-medium text-[var(--text-3)]">
+              <span className="flex items-center gap-1.5"><kbd className="bg-[var(--surface-2)] rounded px-1.5 py-0.5">↑↓</kbd> navigate</span>
+              <span className="flex items-center gap-1.5"><kbd className="bg-[var(--surface-2)] rounded px-1.5 py-0.5">↵</kbd> select</span>
+              <span className="flex items-center gap-1.5"><kbd className="bg-[var(--surface-2)] rounded px-1.5 py-0.5">esc</kbd> close</span>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
