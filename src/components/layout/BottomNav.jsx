@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, PiggyBank, Building2, BarChart3 } from 'lucide-react'
+import { LayoutDashboard, PiggyBank, Building2, BarChart3, CalendarHeart } from 'lucide-react'
 import { cn } from '@/utils/cn'
 
 const tabs = [
@@ -7,6 +7,7 @@ const tabs = [
   { to: '/budget',     icon: PiggyBank,        label: 'Budget' },
   { to: '/properties', icon: Building2,        label: 'Properties' },
   { to: '/trackers',   icon: BarChart3,        label: 'Trackers' },
+  { to: '/planner',    icon: CalendarHeart,    label: 'Plan' },
 ]
 
 export function BottomNav() {

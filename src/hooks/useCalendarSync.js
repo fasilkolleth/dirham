@@ -12,6 +12,7 @@ const CALENDAR_SETTING_DEFAULTS = {
   rentedContractCalendar: 'early_and_due',
   lendingCalendar:        'due_date',
   borrowingCalendar:      'due_date',
+  planCalendar:           'due_date',
 }
 
 // Days to use for the early reminder based on the category type
@@ -39,7 +40,7 @@ export function useCalendarSync() {
   const { calendarToken } = useAuth()
   const { settings } = useSettings()
 
-  const sync = async ({ type, title, description = '', dueDate, existingEventId = null }) => {
+  const sync = async ({ type, title, description = '', dueDate, existingEventId = null, reminderTime: reminderTimeOverride }) => {
     if (!calendarToken) return undefined
 
     const calSetting = settings[`${type}Calendar`] ?? CALENDAR_SETTING_DEFAULTS[`${type}Calendar`] ?? 'off'
@@ -57,7 +58,7 @@ export function useCalendarSync() {
 
     const earlyReminderDays = calSetting === 'early_and_due' ? getEarlyDays(type, settings) : 0
 
-    const reminderTime = settings.calendarReminderTime || '09:00'
+    const reminderTime = reminderTimeOverride || settings.calendarReminderTime || '09:00'
 
     try {
       if (existingEventId) {

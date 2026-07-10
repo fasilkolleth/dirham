@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, PiggyBank, Building2, BarChart3, Settings } from 'lucide-react'
+import { LayoutDashboard, PiggyBank, Building2, BarChart3, CalendarHeart, Settings } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useApp } from '@/context/AppContext'
 import { cn } from '@/utils/cn'
@@ -9,6 +9,7 @@ const tabs = [
   { to: '/budget',     icon: PiggyBank,        label: 'Budget' },
   { to: '/properties', icon: Building2,        label: 'Properties' },
   { to: '/trackers',   icon: BarChart3,        label: 'Trackers' },
+  { to: '/planner',    icon: CalendarHeart,    label: 'Plan' },
 ]
 
 function DirhamLogoTile() {

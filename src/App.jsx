@@ -11,6 +11,7 @@ const AuthPage = lazy(() => import('@/pages/Auth'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard'))
 const BudgetPage = lazy(() => import('@/pages/Budget'))
 const TrackersPage = lazy(() => import('@/pages/Trackers'))
+const PlannerPage = lazy(() => import('@/pages/Planner'))
 const PropertiesPage = lazy(() => import('@/pages/Properties'))
 const SettingsPage = lazy(() => import('@/pages/Settings'))
 const CalendarCallbackPage = lazy(() => import('@/pages/CalendarCallback'))
@@ -111,6 +112,7 @@ function AppRoutes() {
         <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
         <Route path="/budget" element={<ProtectedRoute><BudgetPage /></ProtectedRoute>} />
         <Route path="/trackers" element={<ProtectedRoute><TrackersPage /></ProtectedRoute>} />
+        <Route path="/planner" element={<ProtectedRoute><PlannerPage /></ProtectedRoute>} />
         <Route path="/properties" element={<ProtectedRoute><PropertiesPage /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
         <Route path="/oauth/calendar-callback" element={<ProtectedRoute><CalendarCallbackPage /></ProtectedRoute>} />

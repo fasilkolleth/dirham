@@ -1,4 +1,4 @@
-import { format, differenceInDays, differenceInMonths, addMonths, parseISO, isValid } from 'date-fns'
+import { format, differenceInDays, differenceInMonths, addMonths, addDays, parseISO, isValid } from 'date-fns'
 
 export const formatDate = (date) => {
   if (!date) return '—'
@@ -65,3 +65,20 @@ export const nextMonth = (key) => {
 export const isCurrentMonth = (key) => key === formatMonthKey()
 
 export const currentMonthKey = () => formatMonthKey()
+
+// The "current" weekend — Sat/Sun of this week if today is Mon-Fri or Sat,
+// or today/tomorrow if today is Sunday (still shows the pair just had/having).
+export const getWeekendDates = (base = new Date()) => {
+  const day = base.getDay() // 0=Sun … 6=Sat
+  const satOffset = day === 0 ? -1 : 6 - day
+  const sat = addDays(base, satOffset)
+  return { sat, sun: addDays(sat, 1) }
+}
+
+// Mon-Fri of the same week as `base`.
+export const getWeekdayDates = (base = new Date()) => {
+  const day = base.getDay()
+  const monOffset = day === 0 ? -6 : 1 - day
+  const mon = addDays(base, monOffset)
+  return [0, 1, 2, 3, 4].map(i => addDays(mon, i))
+}

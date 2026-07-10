@@ -177,6 +177,12 @@ export const addBorrowRepayment = (borrowingId, data) =>
 export const deleteBorrowRepayment = (borrowingId, repaymentId) =>
   deleteDoc(doc(db, 'borrowing', borrowingId, 'repayments', repaymentId))
 
+// ── Plans (weekend/weekday planner) ───────────────────────────────────────────
+export const listPlans = () => getDocs(query(col('plans'), orderBy('date', 'asc')))
+export const addPlan = (data) => addDoc(col('plans'), { ...data, createdAt: serverTimestamp() })
+export const updatePlan = (id, data) => updateDoc(ref('plans', id), data)
+export const deletePlan = (id) => deleteDoc(ref('plans', id))
+
 // ── Real-time listeners ───────────────────────────────────────────────────────
 export const onBankAccountsChange = (callback) =>
   onSnapshot(query(col('bank_accounts'), orderBy('createdAt', 'desc')), callback)
