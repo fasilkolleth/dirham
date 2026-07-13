@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react'
 import { cn } from '@/utils/cn'
 
-export function FAB({ onClick, className, label }) {
+export function FAB({ onClick, className, label, style }) {
   return (
     <button
       onClick={onClick}
@@ -16,6 +16,7 @@ export function FAB({ onClick, className, label }) {
         background: 'linear-gradient(135deg, var(--accent) 0%, #7C3AED 100%)',
         boxShadow: '0 4px 20px rgba(0, 98, 255, 0.35)',
         color: 'white',
+        ...style,
       }}
       aria-label={label || 'Add'}
     >
