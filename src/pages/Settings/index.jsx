@@ -276,7 +276,7 @@ export default function SettingsPage() {
 
   return (
     <Layout>
-      <Header title="Settings" />
+      <Header title="Settings" hideCurrency />
 
       <div className="px-4 md:px-8 py-4 md:py-8 animate-fade-in">
         <div className="grid grid-cols-1 md:grid-cols-2 md:gap-8 gap-6 md:items-start">

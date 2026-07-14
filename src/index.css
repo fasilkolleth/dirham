@@ -74,22 +74,6 @@
   --radius-xl:   20px;
   --radius-2xl:  28px;
   --radius-full: 9999px;
-
-  /* Pinboard (Planner) — warm studio-board surface + pinned paper notes */
-  --board-bg:     #FBFAEE;
-  --board-dot:    #E4E3D7;
-  --paper:        #FFFFFF;
-  --paper-edge:   #D9C1C0;
-  --radius-paper: 4px;
-  --shadow-paper: 4px 6px 14px rgba(0, 0, 0, 0.10);
-
-  /* Planner ink — bespoke warm accent, scoped to the pinboard, not the app accent */
-  --ink:           #944748;
-  --ink-hover:     #7A3A3B;
-  --ink-light:     #FDEAE9;
-  --ink-highlight: #FF6B6B;
-  --ink-gradient:  linear-gradient(135deg, #944748 0%, #C96A5A 100%);
-  --ink-glow:      0 4px 14px rgba(148, 71, 72, 0.30);
 }
 
 .dark {
@@ -138,19 +122,6 @@
   --shadow-lg:   0 8px 24px rgba(0, 0, 0, 0.60);
   --shadow-xl:   0 16px 40px rgba(0, 0, 0, 0.70);
   --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.40);
-
-  --board-bg:     #221D18;
-  --board-dot:    #332B23;
-  --paper:        #2C2620;
-  --paper-edge:   #4A3A35;
-  --shadow-paper: 4px 6px 16px rgba(0, 0, 0, 0.45);
-
-  --ink:           #FFB3B2;
-  --ink-hover:     #FFC7C6;
-  --ink-light:     rgba(255, 179, 178, 0.14);
-  --ink-highlight: #FF8A8A;
-  --ink-gradient:  linear-gradient(135deg, #8A3D3E 0%, #B85C4C 100%);
-  --ink-glow:      0 4px 16px rgba(255, 179, 178, 0.22);
 }
 
 /* ── Base reset ───────────────────────────────────────────────────────────── */
@@ -250,42 +221,6 @@ input, select, textarea {
   border-bottom: 1px solid var(--border);
 }
 
-/* ── Pinboard (Planner) ───────────────────────────────────────────────────── */
-
-.pinboard {
-  background-color: var(--board-bg);
-  background-image: radial-gradient(var(--board-dot) 1px, transparent 1px);
-  background-size: 32px 32px;
-}
-
-/* Perforated "tear here" divider between paper-strip items. Relies on the
-   element sitting directly on --paper — the dots punch paper-colored notches
-   out of the dashed line to fake a scalloped edge. */
-.torn-edge {
-  position: relative;
-  border-bottom: 1px dashed var(--paper-edge);
-}
-
-.torn-edge::after {
-  content: '';
-  position: absolute;
-  bottom: -3px;
-  left: 0;
-  right: 0;
-  height: 4px;
-  background-image: radial-gradient(circle, transparent 70%, var(--paper) 70%);
-  background-size: 8px 8px;
-  pointer-events: none;
-}
-
-.torn-edge:last-child {
-  border-bottom: none;
-}
-
-.torn-edge:last-child::after {
-  display: none;
-}
-
 /* ── Focus ring ───────────────────────────────────────────────────────────── */
 
 :focus-visible {
@@ -293,10 +228,18 @@ input, select, textarea {
   outline-offset: 2px;
 }
 
-/* Subtler ring for controls sitting on a dark surface (e.g. hero card flag toggle) */
-.flag-toggle:focus-visible {
+/* Subtler ring for controls sitting on a dark surface (e.g. hero card flag toggle).
+   :active covers touch taps — :focus-visible alone rarely fires on mobile touch. */
+.flag-toggle {
+  transition: transform 0.12s ease;
+}
+.flag-toggle:focus-visible,
+.flag-toggle:active {
   outline: 2px solid rgba(255, 255, 255, 0.6);
   outline-offset: 2px;
+}
+.flag-toggle:active {
+  transform: scale(0.9);
 }
 
 /* ── Safe area ────────────────────────────────────────────────────────────── */

@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { CurrencySwitcher } from '@/components/shared/CurrencySwitcher'
 
-export function Header({ title, subtitle, back, rightAction, className, hideTitleOnDesktop }) {
+export function Header({ title, subtitle, back, rightAction, className, hideTitleOnDesktop, hideCurrency }) {
   const navigate = useNavigate()
 
   return (
@@ -48,9 +48,11 @@ export function Header({ title, subtitle, back, rightAction, className, hideTitl
 
         {/* Right — currency switcher + settings + page actions */}
         <div className="shrink-0 flex items-center gap-2">
-          <div className="md:hidden">
-            <CurrencySwitcher />
-          </div>
+          {!hideCurrency && (
+            <div className="md:hidden">
+              <CurrencySwitcher />
+            </div>
+          )}
 
 {rightAction}
         </div>

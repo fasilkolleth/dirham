@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useNavigate, NavLink } from 'react-router-dom'
-import { format } from 'date-fns'
+import { format, startOfWeek, addDays } from 'date-fns'
 import {
-  Plus, RotateCcw, CreditCard, BarChart2, ArrowUpRight,
-  TrendingUp, TrendingDown, Building2, Home, Sparkles, Moon, Sun,
-  ChevronRight, Landmark, BellOff, CalendarClock, ArrowLeftRight, PiggyBank,
+  Plus, RotateCcw, CreditCard, BarChart2, ArrowUpRight, Check,
+  TrendingUp, TrendingDown, Sparkles, Moon, Sun,
+  ChevronRight, Landmark, Wallet, BellOff, CalendarClock,
   Receipt, FileText, Users, Clock, Search,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
+import { FlagCurrencySwitcher } from '@/components/shared/FlagCurrencySwitcher'
 import { BankLogo } from '@/components/shared/BankLogo'
 import { NotificationsPanel } from './NotificationsPanel'
 import { useApp } from '@/context/AppContext'
@@ -16,12 +17,11 @@ import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useEMI } from '@/hooks/useEMI'
 import { useBudget } from '@/hooks/useBudget'
 import { useLending } from '@/hooks/useLending'
-import { useOwnedProperties, useRentedProperties } from '@/hooks/useProperties'
 import { usePlans } from '@/hooks/usePlans'
 import { useAuth } from '@/context/AuthContext'
 import { useAlerts } from '@/hooks/useAlerts'
 import { formatCurrency, formatCurrencyInt } from '@/utils/currencyFormatter'
-import { monthLabel, currentMonthKey, daysUntil, getWeekdayDates, toDateInput } from '@/utils/dateHelpers'
+import { monthLabel, currentMonthKey, daysUntil, toDateInput, fromDateInput } from '@/utils/dateHelpers'
 import { calcEmiDueAlerts } from '@/utils/alertCalculators'
 
 /* ── Shared card style ──────────────────────────────────────────────────── */
@@ -85,6 +85,7 @@ function buildCallout(sorted) {
 ───────────────────────────────────────────────────────────────────────── */
 export default function DashboardPage() {
   const [showNotifications, setShowNotifications] = useState(false)
+  const [selectedDay, setSelectedDay] = useState(() => toDateInput(new Date()))
   const navigate = useNavigate()
 
   const { user, calendarToken }  = useAuth()
@@ -128,32 +129,15 @@ export default function DashboardPage() {
   /* Net worth hero — Available (bank balance) + Lent Out, summed */
   const netWorth = totalBalance + totalLentOut
 
-  /* Properties — owned (rented out to a tenant, income) + rented (I pay a landlord, expense) */
-  const { properties: ownedProperties }  = useOwnedProperties()
-  const { properties: rentedProperties } = useRentedProperties()
-  const propertyRows = [
-    ...ownedProperties.filter(p => normCurrency(p.currency) === activeCurrency).map(p => ({
-      id: p.id, title: p.roomNumber ? `${p.buildingName} · ${p.roomNumber}` : p.buildingName,
-      sub: p.tenantName ? `Tenant since ${format(new Date(p.contractStartDate), 'MMM')}` : 'Vacant',
-      amount: p.annualRent ? `+${formatCurrency(Math.round(p.annualRent / 12), activeCurrency)}/mo` : null,
-      positive: true, Icon: Home, tint: '#FFF4E8', iconColor: '#D68A2E',
-    })),
-    ...rentedProperties.filter(p => normCurrency(p.currency) === activeCurrency).map(p => ({
-      id: p.id, title: p.buildingName,
-      sub: p.landlordName ? `Landlord: ${p.landlordName}` : 'Renting',
-      amount: p.annualRent ? `−${formatCurrency(Math.round(p.annualRent / 12), activeCurrency)}/mo` : null,
-      positive: false, Icon: Building2, tint: '#F0F0FF', iconColor: '#4A4EDB',
-    })),
-  ]
-
-  /* This week — Mon-Fri strip + soonest undone plan */
-  const { plans } = usePlans()
+  /* This week — full Mon-Sun strip, tap a day to see + check off its plans inline */
+  const { plans, updateMutation: updatePlanMutation } = usePlans()
   const today     = new Date()
   const todayStr  = toDateInput(today)
-  const weekdays  = getWeekdayDates(today)
-  const nextPlan  = [...plans]
-    .filter(p => !p.done && p.date >= todayStr)
-    .sort((a, b) => a.date === b.date ? (a.time || '99:99').localeCompare(b.time || '99:99') : a.date.localeCompare(b.date))[0]
+  const weekStart = startOfWeek(today, { weekStartsOn: 1 })
+  const weekDays  = [0, 1, 2, 3, 4, 5, 6].map(i => addDays(weekStart, i))
+  const selectedDayPlans = plans
+    .filter(p => p.date === selectedDay)
+    .sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'))
 
   const { alerts, count: alertCount } = useAlerts()
   const sortedAlerts = [...alerts].sort((a, b) => (daysUntil(a.dueDate) ?? 9999) - (daysUntil(b.dueDate) ?? 9999))
@@ -240,30 +224,6 @@ export default function DashboardPage() {
           {lines.map((l, i) => <span key={i}>{l}{i < lines.length - 1 && <br />}</span>)}
         </span>
       </button>
-    )
-  }
-
-  /* Circular country-flag badge for the active currency — CSS bands, no image assets/deps */
-  function CountryFlag({ currency, size = 20 }) {
-    const band = { position: 'absolute', left: 0, width: '100%' }
-    return (
-      <span style={{ width: size, height: size, borderRadius: '50%', overflow: 'hidden', position: 'relative', flexShrink: 0, boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.25)' }}>
-        {currency === 'INR' ? (
-          <>
-            <span style={{ ...band, top: 0,        height: '34%', background: '#FF9933' }} />
-            <span style={{ ...band, top: '33%',    height: '34%', background: '#F5F5F5' }} />
-            <span style={{ ...band, top: '66%',    height: '34%', background: '#138808' }} />
-            <span style={{ position: 'absolute', top: '50%', left: '50%', width: size * 0.16, height: size * 0.16, borderRadius: '50%', background: '#0A3161', transform: 'translate(-50%, -50%)' }} />
-          </>
-        ) : (
-          <>
-            <span style={{ ...band, top: 0,     height: '33.4%', background: '#00732F' }} />
-            <span style={{ ...band, top: '33.3%', height: '33.4%', background: '#F5F5F5' }} />
-            <span style={{ ...band, top: '66.6%', height: '33.4%', background: '#000' }} />
-            <span style={{ position: 'absolute', top: 0, left: 0, width: '30%', height: '100%', background: '#EF3340' }} />
-          </>
-        )}
-      </span>
     )
   }
 
@@ -382,14 +342,7 @@ export default function DashboardPage() {
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: 'rgba(255,255,255,0.5)' }}>
                   Net worth · {accounts.length} account{accounts.length !== 1 ? 's' : ''}
                 </span>
-                <span
-                  role="button" tabIndex={0} className="flag-toggle"
-                  onClick={() => setActiveCurrency(CURRENCIES[(CURRENCIES.findIndex(c => c.code === activeCurrency) + 1) % CURRENCIES.length].code)}
-                  onKeyDown={(e) => e.key === 'Enter' && setActiveCurrency(CURRENCIES[(CURRENCIES.findIndex(c => c.code === activeCurrency) + 1) % CURRENCIES.length].code)}
-                  title={`Switch to ${CURRENCIES.find(c => c.code !== activeCurrency)?.label}`}
-                  style={{ display: 'inline-flex', lineHeight: 0, cursor: 'pointer', borderRadius: '50%' }}>
-                  <CountryFlag currency={activeCurrency} size={28} />
-                </span>
+                <FlagCurrencySwitcher size={28} />
               </div>
               <div style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: '#fff' }}>
                 {fmtKpi(netWorth)}
@@ -407,18 +360,18 @@ export default function DashboardPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8, marginTop: 16 }}>
                 <button onClick={() => navigate('/trackers', { state: { tab: 'bank' } })}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
-                  <ArrowLeftRight size={15} color="#fff" strokeWidth={2} />
-                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Transfer</span>
-                </button>
-                <button onClick={() => navigate('/budget')}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
-                  <PiggyBank size={15} color="#fff" strokeWidth={2} />
-                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Budget</span>
+                  <Wallet size={15} color="#fff" strokeWidth={2} />
+                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Accounts</span>
                 </button>
                 <button onClick={() => navigate('/trackers', { state: { tab: 'lending' } })}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
                   <TrendingUp size={15} color="#fff" strokeWidth={2} />
                   <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Lend</span>
+                </button>
+                <button onClick={() => navigate('/trackers', { state: { tab: 'borrowing' } })}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
+                  <TrendingDown size={15} color="#fff" strokeWidth={2} />
+                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Borrow</span>
                 </button>
               </div>
             </div>
@@ -442,40 +395,105 @@ export default function DashboardPage() {
           </button>
         </div>
 
-        {/* Properties */}
+        {/* Due Soon */}
         <div className="md:hidden px-5 pb-3">
           <div style={{ ...CARD, padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>Properties</span>
-              <button onClick={() => navigate('/properties')}
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>Due Soon</span>
+              {alerts.length > 4 && (
+                <button onClick={() => setShowNotifications(true)}
+                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                  View all
+                </button>
+              )}
+            </div>
+            <AlertCallout onViewAll={() => setShowNotifications(true)} />
+            {shownAlerts.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '10px 0' }}>
+                <BellOff size={20} style={{ color: 'var(--success)', margin: '0 auto 6px' }} />
+                <p style={{ fontSize: 12, color: 'var(--text-3)' }}>Nothing due soon</p>
+              </div>
+            ) : shownAlerts.map((a, i) => {
+              const DueIcon = TYPE_ICON[a.type] || Clock
+              const route   = TYPE_ROUTE[a.type]
+              const tab     = TYPE_TAB[a.type]
+              const days    = daysUntil(a.dueDate)
+              const lbl     = relLabel(days)
+              const isTight = days !== null && days <= 1
+              return (
+                <button key={a.id}
+                  onClick={() => route && navigate(route, { state: tab ? { tab } : undefined })}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', width: '100%', background: 'none', border: 'none', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none', cursor: route ? 'pointer' : 'default', textAlign: 'left' }}>
+                  <span style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 9, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)' }}>
+                    <DueIcon size={15} strokeWidth={1.8} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.title}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.description}</div>
+                  </div>
+                  {lbl && (
+                    <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 999,
+                      background: isTight ? (days === 0 ? 'var(--danger-bg)' : 'var(--warning-bg)') : 'transparent',
+                      color: isTight ? (days === 0 ? 'var(--danger)' : 'var(--warning)') : 'var(--text-3)' }}>
+                      {lbl}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* This week */}
+        <div className="md:hidden px-5 pb-3">
+          <div style={{ ...CARD, padding: '14px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>This week</span>
+              <button onClick={() => navigate('/planner', { state: { date: selectedDay } })}
                 style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}>
-                Manage
+                Open
               </button>
             </div>
-            {propertyRows.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '10px 0' }}>
-                <Building2 size={22} style={{ color: 'var(--text-3)', margin: '0 auto 8px' }} />
-                <p style={{ fontSize: 12, color: 'var(--text-3)' }}>No properties yet</p>
-              </div>
-            ) : propertyRows.slice(0, 2).map((p, i) => (
-              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
-                <span style={{ width: 38, height: 38, borderRadius: 10, background: p.tint, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <p.Icon size={17} color={p.iconColor} strokeWidth={2} />
+            <div style={{ display: 'flex', gap: 4, marginBottom: 14 }}>
+              {weekDays.map(d => {
+                const dateStr = toDateInput(d)
+                const isToday    = dateStr === todayStr
+                const isSelected = dateStr === selectedDay
+                return (
+                  <button key={dateStr}
+                    onClick={() => setSelectedDay(dateStr)}
+                    style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRadius: 12, border: isSelected && !isToday ? '1.5px solid var(--accent)' : '1.5px solid transparent', cursor: 'pointer',
+                      background: isToday ? 'var(--brand-gradient)' : isSelected ? 'var(--accent-light)' : 'var(--surface-2)' }}>
+                    <div style={{ fontSize: 9.5, fontWeight: 600, color: isToday ? 'rgba(255,255,255,0.7)' : 'var(--text-3)' }}>{format(d, 'EEE').toUpperCase()}</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: isToday ? '#fff' : 'var(--text-1)', marginTop: 2 }}>{format(d, 'd')}</div>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Selected day's plans — check them off right here */}
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8 }}>
+              {format(fromDateInput(selectedDay), 'EEEE, d MMM')}
+            </div>
+            {selectedDayPlans.length === 0 ? (
+              <p style={{ fontSize: 12.5, color: 'var(--text-3)' }}>No plans for this day</p>
+            ) : selectedDayPlans.map((p, i) => (
+              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
+                <button onClick={() => updatePlanMutation.mutate({ id: p.id, data: { done: !p.done } })}
+                  style={{ width: 20, height: 20, borderRadius: '50%', flexShrink: 0, border: `1.5px solid ${p.done ? 'var(--success)' : 'var(--border-strong)'}`, background: p.done ? 'var(--success)' : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                  {p.done && <Check size={12} color="#fff" strokeWidth={3} />}
+                </button>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: p.done ? 'var(--text-3)' : 'var(--text-1)', textDecoration: p.done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {p.emoji ? `${p.emoji} ` : ''}{p.title}
                 </span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.sub}</div>
-                </div>
-                {p.amount && (
-                  <div style={{ fontSize: 12, fontWeight: 700, color: p.positive ? 'var(--success)' : 'var(--text-1)', flexShrink: 0 }}>{p.amount}</div>
-                )}
+                {p.time && <span style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-3)' }}>{p.time}</span>}
               </div>
             ))}
           </div>
         </div>
 
         {/* EMIs due */}
-        <div className="md:hidden px-5 pb-3">
+        <div className="md:hidden px-5 pb-4">
           <div style={{ ...CARD, padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
               <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>EMIs due</span>
@@ -501,30 +519,6 @@ export default function DashboardPage() {
                 <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', flexShrink: 0 }}>{formatCurrency(e.amount, activeCurrency)}</div>
               </div>
             ))}
-          </div>
-        </div>
-
-        {/* This week */}
-        <div className="md:hidden px-5 pb-4">
-          <div style={{ ...CARD, padding: '14px 16px' }}>
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)', marginBottom: 10 }}>This week</div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: nextPlan ? 12 : 0 }}>
-              {weekdays.map(d => {
-                const isToday = toDateInput(d) === todayStr
-                return (
-                  <div key={d.toISOString()} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRadius: 12, background: isToday ? 'var(--brand-gradient)' : 'var(--surface-2)' }}>
-                    <div style={{ fontSize: 10, fontWeight: 600, color: isToday ? 'rgba(255,255,255,0.7)' : 'var(--text-3)' }}>{format(d, 'EEE').toUpperCase()}</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: isToday ? '#fff' : 'var(--text-1)', marginTop: 2 }}>{format(d, 'd')}</div>
-                  </div>
-                )
-              })}
-            </div>
-            {nextPlan && (
-              <button onClick={() => navigate('/planner')} style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', flexShrink: 0 }} />
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)', textAlign: 'left' }}>{nextPlan.title}</span>
-              </button>
-            )}
           </div>
         </div>
 
