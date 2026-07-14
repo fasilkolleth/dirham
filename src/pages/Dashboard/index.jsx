@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useNavigate, NavLink } from 'react-router-dom'
+import { format } from 'date-fns'
 import {
   Plus, RotateCcw, CreditCard, BarChart2, ArrowUpRight,
-  TrendingUp, TrendingDown, Building2, Sparkles, Moon, Sun,
-  ChevronRight, Landmark, BellOff, CalendarClock,
+  TrendingUp, TrendingDown, Building2, Home, Sparkles, Moon, Sun,
+  ChevronRight, Landmark, BellOff, CalendarClock, ArrowLeftRight, PiggyBank,
   Receipt, FileText, Users, Clock, Search,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
@@ -15,10 +16,13 @@ import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useEMI } from '@/hooks/useEMI'
 import { useBudget } from '@/hooks/useBudget'
 import { useLending } from '@/hooks/useLending'
+import { useOwnedProperties, useRentedProperties } from '@/hooks/useProperties'
+import { usePlans } from '@/hooks/usePlans'
 import { useAuth } from '@/context/AuthContext'
 import { useAlerts } from '@/hooks/useAlerts'
-import { formatCurrency } from '@/utils/currencyFormatter'
-import { monthLabel, currentMonthKey, daysUntil } from '@/utils/dateHelpers'
+import { formatCurrency, formatCurrencyInt } from '@/utils/currencyFormatter'
+import { monthLabel, currentMonthKey, daysUntil, getWeekdayDates, toDateInput } from '@/utils/dateHelpers'
+import { calcEmiDueAlerts } from '@/utils/alertCalculators'
 
 /* ── Shared card style ──────────────────────────────────────────────────── */
 const CARD = {
@@ -96,6 +100,16 @@ export default function DashboardPage() {
   const activeEMIs       = emis.filter(e => e.status !== 'closed')
   const totalMonthlyEMI  = activeEMIs.reduce((s, e) => s + (e.monthlyAmount || 0), 0)
 
+  /* EMIs due — next payment date per active EMI, soonest first */
+  const emiById    = Object.fromEntries(activeEMIs.map(e => [e.id, e]))
+  const emiDueRows = calcEmiDueAlerts(activeEMIs, 30)
+    .sort((a, b) => (daysUntil(a.dueDate) ?? 999) - (daysUntil(b.dueDate) ?? 999))
+    .slice(0, 4)
+    .map(a => {
+      const emi = emiById[a.id.replace('emidue-', '')]
+      return { id: a.id, title: emi?.purpose || 'EMI', amount: emi?.monthlyAmount || 0, days: daysUntil(a.dueDate) }
+    })
+
   const { budget } = useBudget()
   const budgetItems         = budget?.items || []
   const expenseItems        = budgetItems.filter(i => i.type === 'expense')
@@ -104,11 +118,42 @@ export default function DashboardPage() {
   const totalExpenseActual  = expenseItems.reduce((s, i) => s + (i.actual  || 0), 0)
   const totalIncomeActual   = incomeItems.reduce((s, i)  => s + (i.actual  || 0), 0)
   const netActual           = totalIncomeActual - totalExpenseActual
+  const budgetPct           = totalExpensePlanned > 0 ? Math.min(100, (totalExpenseActual / totalExpensePlanned) * 100) : 0
 
   const { lendings: allLendings } = useLending()
   const lendings       = allLendings.filter(l => normCurrency(l.currency) === activeCurrency)
   const activeLendings = lendings.filter(l => l.status !== 'settled')
   const totalLentOut   = activeLendings.reduce((s, l) => s + (l.balanceRemaining || 0), 0)
+
+  /* Net worth hero — Available (bank balance) + Lent Out, summed */
+  const netWorth = totalBalance + totalLentOut
+
+  /* Properties — owned (rented out to a tenant, income) + rented (I pay a landlord, expense) */
+  const { properties: ownedProperties }  = useOwnedProperties()
+  const { properties: rentedProperties } = useRentedProperties()
+  const propertyRows = [
+    ...ownedProperties.filter(p => normCurrency(p.currency) === activeCurrency).map(p => ({
+      id: p.id, title: p.roomNumber ? `${p.buildingName} · ${p.roomNumber}` : p.buildingName,
+      sub: p.tenantName ? `Tenant since ${format(new Date(p.contractStartDate), 'MMM')}` : 'Vacant',
+      amount: p.annualRent ? `+${formatCurrency(Math.round(p.annualRent / 12), activeCurrency)}/mo` : null,
+      positive: true, Icon: Home, tint: '#FFF4E8', iconColor: '#D68A2E',
+    })),
+    ...rentedProperties.filter(p => normCurrency(p.currency) === activeCurrency).map(p => ({
+      id: p.id, title: p.buildingName,
+      sub: p.landlordName ? `Landlord: ${p.landlordName}` : 'Renting',
+      amount: p.annualRent ? `−${formatCurrency(Math.round(p.annualRent / 12), activeCurrency)}/mo` : null,
+      positive: false, Icon: Building2, tint: '#F0F0FF', iconColor: '#4A4EDB',
+    })),
+  ]
+
+  /* This week — Mon-Fri strip + soonest undone plan */
+  const { plans } = usePlans()
+  const today     = new Date()
+  const todayStr  = toDateInput(today)
+  const weekdays  = getWeekdayDates(today)
+  const nextPlan  = [...plans]
+    .filter(p => !p.done && p.date >= todayStr)
+    .sort((a, b) => a.date === b.date ? (a.time || '99:99').localeCompare(b.time || '99:99') : a.date.localeCompare(b.date))[0]
 
   const { alerts, count: alertCount } = useAlerts()
   const sortedAlerts = [...alerts].sort((a, b) => (daysUntil(a.dueDate) ?? 9999) - (daysUntil(b.dueDate) ?? 9999))
@@ -136,7 +181,7 @@ export default function DashboardPage() {
   const kpiCards = [
     { label: 'Bank Balance', value: fmtKpi(totalBalance),       sub: `${accounts.length} account${accounts.length !== 1 ? 's' : ''} active`,      onClick: () => navigate('/trackers', { state: { tab: 'bank' } }) },
     { label: 'Monthly EMI',  value: fmtKpi(totalMonthlyEMI),    sub: `${activeEMIs.length} active loan${activeEMIs.length !== 1 ? 's' : ''}`,      onClick: () => navigate('/trackers', { state: { tab: 'emi'  } }) },
-    { label: 'Budget Spent', value: fmtKpi(totalExpenseActual), sub: `of ${fmtKpi(totalExpensePlanned)} ceiling`,                                   onClick: () => navigate('/budget'), budgetPct: totalExpensePlanned > 0 ? Math.min(100, (totalExpenseActual / totalExpensePlanned) * 100) : 0 },
+    { label: 'Budget Spent', value: fmtKpi(totalExpenseActual), sub: `of ${fmtKpi(totalExpensePlanned)} ceiling`,                                   onClick: () => navigate('/budget'), budgetPct },
     fourthCard,
   ]
 
@@ -182,24 +227,6 @@ export default function DashboardPage() {
     )
   }
 
-  /* Mobile KPI card — compact, no icon tile, smaller font */
-  function KpiCardMobile({ label, value, sub, onClick, budgetPct }) {
-    return (
-      <button onClick={onClick} style={{ ...CARD, padding: 16, textAlign: 'left', width: '100%', cursor: 'pointer' }}
-        className="transition-all duration-150 active:scale-[0.99] focus:outline-none">
-        <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--label)', marginBottom: 10 }}>{label}</div>
-        <div style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1, color: 'var(--text-1)', whiteSpace: 'nowrap' }}>{value}</div>
-        {budgetPct !== undefined ? (
-          <div style={{ marginTop: 9, height: 5, background: 'var(--surface-2)', borderRadius: 999, overflow: 'hidden' }}>
-            <div style={{ height: '100%', width: `${budgetPct}%`, background: 'linear-gradient(90deg,#F08C2E,#f5a623)', borderRadius: 999 }} />
-          </div>
-        ) : (
-          <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--text-2)', opacity: 0.7 }}>{sub}</div>
-        )}
-      </button>
-    )
-  }
-
   function QuickActionTile({ label, Icon, tint, iconBg, route, state: navState }) {
     const lines = label.split('\n')
     return (
@@ -213,6 +240,30 @@ export default function DashboardPage() {
           {lines.map((l, i) => <span key={i}>{l}{i < lines.length - 1 && <br />}</span>)}
         </span>
       </button>
+    )
+  }
+
+  /* Circular country-flag badge for the active currency — CSS bands, no image assets/deps */
+  function CountryFlag({ currency, size = 20 }) {
+    const band = { position: 'absolute', left: 0, width: '100%' }
+    return (
+      <span style={{ width: size, height: size, borderRadius: '50%', overflow: 'hidden', position: 'relative', flexShrink: 0, boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.25)' }}>
+        {currency === 'INR' ? (
+          <>
+            <span style={{ ...band, top: 0,        height: '34%', background: '#FF9933' }} />
+            <span style={{ ...band, top: '33%',    height: '34%', background: '#F5F5F5' }} />
+            <span style={{ ...band, top: '66%',    height: '34%', background: '#138808' }} />
+            <span style={{ position: 'absolute', top: '50%', left: '50%', width: size * 0.16, height: size * 0.16, borderRadius: '50%', background: '#0A3161', transform: 'translate(-50%, -50%)' }} />
+          </>
+        ) : (
+          <>
+            <span style={{ ...band, top: 0,     height: '33.4%', background: '#00732F' }} />
+            <span style={{ ...band, top: '33.3%', height: '33.4%', background: '#F5F5F5' }} />
+            <span style={{ ...band, top: '66.6%', height: '33.4%', background: '#000' }} />
+            <span style={{ position: 'absolute', top: 0, left: 0, width: '30%', height: '100%', background: '#EF3340' }} />
+          </>
+        )}
+      </span>
     )
   }
 
@@ -243,52 +294,36 @@ export default function DashboardPage() {
             MOBILE HEADER — greeting + avatar + controls
         ══════════════════════════════════════════════════════════════════ */}
         <div className="md:hidden px-5 pb-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)' }}>
-          {/* Row 1: greeting left, avatar right */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+          {/* Row 1: greeting left, search + avatar right */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div>
-              <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text-1)', lineHeight: 1.15 }}>
-                {greeting},<br />{name}
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-3)' }}>{greeting}</div>
+              <h1 style={{ margin: '1px 0 0', fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-1)', lineHeight: 1.2 }}>
+                {name}
               </h1>
-              <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--text-2)' }}>{mlabel}</p>
             </div>
-            {/* Avatar → Settings (standard mobile pattern) */}
-            <NavLink to="/settings" style={{ flexShrink: 0, lineHeight: 0, position: 'relative', display: 'inline-block' }}>
-              {user?.photoURL ? (
-                <img src={user.photoURL} style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--border)' }} alt="Settings" />
-              ) : (
-                <div style={{ width: 44, height: 44, borderRadius: '50%', background: 'linear-gradient(135deg,#5B6CFF,#6F53FF)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 17 }}>
-                  {initials}
-                </div>
-              )}
-              {!calendarToken && (
-                <span
-                  title="Google Calendar disconnected"
-                  style={{ position: 'absolute', top: -1, right: -1, width: 13, height: 13, borderRadius: '50%', background: 'var(--danger)', border: '2px solid var(--surface)' }}
-                />
-              )}
-            </NavLink>
-          </div>
-
-          {/* Row 2: currency + theme + Ask AI */}
-          <div style={{ display: 'flex', gap: 10, marginTop: 16, alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: 3, padding: 3, background: 'var(--surface-2)', borderRadius: 11, flexShrink: 0 }}>
-              {CURRENCIES.map(c => (
-                <button key={c.code} onClick={() => setActiveCurrency(c.code)}
-                  style={{ ...pillBase, height: 32, fontSize: 12.5, padding: '0 11px',
-                    ...(activeCurrency === c.code ? { background: 'var(--text-1)', color: 'var(--surface)' } : { background: 'transparent', color: 'var(--label)' }) }}>
-                  {c.label}
-                </button>
-              ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <button onClick={() => setSearchOpen(true)}
+                style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--surface)', boxShadow: 'var(--shadow-sm)', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-1)', cursor: 'pointer' }}>
+                <Search size={15} strokeWidth={2} />
+              </button>
+              {/* Avatar → Settings (standard mobile pattern) */}
+              <NavLink to="/settings" style={{ flexShrink: 0, lineHeight: 0, position: 'relative', display: 'inline-block' }}>
+                {user?.photoURL ? (
+                  <img src={user.photoURL} style={{ width: 38, height: 38, borderRadius: '50%', objectFit: 'cover' }} alt="Settings" />
+                ) : (
+                  <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--brand-gradient)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 15 }}>
+                    {initials}
+                  </div>
+                )}
+                {!calendarToken && (
+                  <span
+                    title="Google Calendar disconnected"
+                    style={{ position: 'absolute', top: -1, right: -1, width: 12, height: 12, borderRadius: '50%', background: 'var(--danger)', border: '2px solid var(--surface)' }}
+                  />
+                )}
+              </NavLink>
             </div>
-            <button onClick={toggleTheme}
-              style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 12, background: 'var(--surface)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', cursor: 'pointer' }}>
-              {theme === 'dark' ? <Sun size={17} strokeWidth={1.8} /> : <Moon size={17} strokeWidth={1.8} />}
-            </button>
-            <button onClick={() => setSearchOpen(true)}
-              style={{ flex: 1, height: 42, display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow-card)', color: 'var(--text-3)', fontSize: 13, cursor: 'pointer' }}>
-              <Search size={15} color="var(--accent)" strokeWidth={1.8} />
-              <span>Search…</span>
-            </button>
           </div>
         </div>
 
@@ -329,80 +364,168 @@ export default function DashboardPage() {
             KPI CARDS
         ══════════════════════════════════════════════════════════════════ */}
 
-        {/* Mobile: compact cards, no icon tile */}
-        <div className="md:hidden px-5 pb-4 grid grid-cols-2 gap-3">
-          {kpiCards.map(card => <KpiCardMobile key={card.label} {...card} />)}
-        </div>
-
         {/* Desktop: full cards with icon tile */}
         <div className="hidden md:grid md:grid-cols-4 px-8 pb-4 gap-4">
           {kpiCards.map(card => <KpiCard key={card.label} {...card} />)}
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════
-            MOBILE: Quick Actions → Due Soon
+            MOBILE: Net worth hero → Budget → Properties → EMIs due → This week
         ══════════════════════════════════════════════════════════════════ */}
 
-        {/* Mobile Quick Actions — 4 items, evenly spaced, no scroll */}
-        <div className="md:hidden px-5 pb-5">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            {QUICK_ACTIONS.map(a => (
-              <button key={a.mobileLabel}
-                onClick={() => navigate(a.route, a.state ? { state: a.state } : undefined)}
-                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', flex: 1 }}>
-                <span style={{ width: 62, height: 62, borderRadius: 18, background: a.tint, display: 'flex', alignItems: 'center', justifyContent: 'center', color: a.iconBg }}>
-                  <a.Icon size={24} strokeWidth={1.8} />
+        {/* Net worth hero */}
+        <div className="md:hidden px-5 pb-3">
+          <div style={{ position: 'relative', overflow: 'hidden', borderRadius: 22, padding: 20, background: 'var(--hero-gradient)' }}>
+            <div style={{ position: 'absolute', top: -40, right: -40, width: 140, height: 140, borderRadius: '50%', background: 'var(--hero-glow)', pointerEvents: 'none' }} />
+            <div style={{ position: 'relative' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'rgba(255,255,255,0.5)' }}>
+                  Net worth · {accounts.length} account{accounts.length !== 1 ? 's' : ''}
                 </span>
-                <span style={{ fontSize: 11, fontWeight: 600, textAlign: 'center', lineHeight: 1.2, color: 'var(--text-2)' }}>
-                  {a.mobileLabel}
+                <span
+                  role="button" tabIndex={0} className="flag-toggle"
+                  onClick={() => setActiveCurrency(CURRENCIES[(CURRENCIES.findIndex(c => c.code === activeCurrency) + 1) % CURRENCIES.length].code)}
+                  onKeyDown={(e) => e.key === 'Enter' && setActiveCurrency(CURRENCIES[(CURRENCIES.findIndex(c => c.code === activeCurrency) + 1) % CURRENCIES.length].code)}
+                  title={`Switch to ${CURRENCIES.find(c => c.code !== activeCurrency)?.label}`}
+                  style={{ display: 'inline-flex', lineHeight: 0, cursor: 'pointer', borderRadius: '50%' }}>
+                  <CountryFlag currency={activeCurrency} size={28} />
                 </span>
+              </div>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: '#fff' }}>
+                {fmtKpi(netWorth)}
+              </div>
+              <div style={{ display: 'flex', gap: 18, marginTop: 14 }}>
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)' }}>Available</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{fmtKpi(totalBalance)}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)' }}>Lent Out</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{fmtKpi(totalLentOut)}</div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8, marginTop: 16 }}>
+                <button onClick={() => navigate('/trackers', { state: { tab: 'bank' } })}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
+                  <ArrowLeftRight size={15} color="#fff" strokeWidth={2} />
+                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Transfer</span>
+                </button>
+                <button onClick={() => navigate('/budget')}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
+                  <PiggyBank size={15} color="#fff" strokeWidth={2} />
+                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Budget</span>
+                </button>
+                <button onClick={() => navigate('/trackers', { state: { tab: 'lending' } })}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '9px 0', border: 'none', cursor: 'pointer' }}>
+                  <TrendingUp size={15} color="#fff" strokeWidth={2} />
+                  <span style={{ fontSize: 10.5, fontWeight: 600, color: '#fff' }}>Lend</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Month budget */}
+        <div className="md:hidden px-5 pb-3">
+          <button onClick={() => navigate('/budget')} style={{ ...CARD, padding: '14px 16px', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>{format(today, 'MMMM')} budget</span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)' }}>{Math.round(budgetPct)}% used</span>
+            </div>
+            <div style={{ height: 7, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', marginBottom: 10 }}>
+              <div style={{ height: '100%', width: `${budgetPct}%`, borderRadius: 999, background: 'var(--brand-gradient)' }} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600, color: 'var(--text-3)' }}>
+              <span>{formatCurrencyInt(totalExpenseActual, activeCurrency)} spent</span>
+              <span>{formatCurrencyInt(totalExpensePlanned, activeCurrency)} planned</span>
+            </div>
+          </button>
+        </div>
+
+        {/* Properties */}
+        <div className="md:hidden px-5 pb-3">
+          <div style={{ ...CARD, padding: '14px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>Properties</span>
+              <button onClick={() => navigate('/properties')}
+                style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                Manage
               </button>
+            </div>
+            {propertyRows.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '10px 0' }}>
+                <Building2 size={22} style={{ color: 'var(--text-3)', margin: '0 auto 8px' }} />
+                <p style={{ fontSize: 12, color: 'var(--text-3)' }}>No properties yet</p>
+              </div>
+            ) : propertyRows.slice(0, 2).map((p, i) => (
+              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
+                <span style={{ width: 38, height: 38, borderRadius: 10, background: p.tint, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <p.Icon size={17} color={p.iconColor} strokeWidth={2} />
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.sub}</div>
+                </div>
+                {p.amount && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: p.positive ? 'var(--success)' : 'var(--text-1)', flexShrink: 0 }}>{p.amount}</div>
+                )}
+              </div>
             ))}
           </div>
         </div>
 
-        {/* Mobile Due Soon */}
+        {/* EMIs due */}
+        <div className="md:hidden px-5 pb-3">
+          <div style={{ ...CARD, padding: '14px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>EMIs due</span>
+              <button onClick={() => setShowNotifications(true)}
+                style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                {activeEMIs.length} active
+              </button>
+            </div>
+            {emiDueRows.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '10px 0' }}>
+                <BellOff size={20} style={{ color: 'var(--success)', margin: '0 auto 6px' }} />
+                <p style={{ fontSize: 12, color: 'var(--text-3)' }}>Nothing due soon</p>
+              </div>
+            ) : emiDueRows.map((e, i) => (
+              <div key={e.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: e.days !== null && e.days <= 3 ? '#E4574C' : '#E8B93C', flexShrink: 0 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.title}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{relLabel(e.days)}</div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)', flexShrink: 0 }}>{formatCurrency(e.amount, activeCurrency)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* This week */}
         <div className="md:hidden px-5 pb-4">
-          <AlertCallout onViewAll={() => setShowNotifications(true)} />
-          {shownAlerts.length > 0 && (
-            <div style={{ ...CARD, overflow: 'hidden' }}>
-              {shownAlerts.map((a, i) => {
-                const DueIcon = TYPE_ICON[a.type] || Clock
-                const route   = TYPE_ROUTE[a.type]
-                const tab     = TYPE_TAB[a.type]
-                const days    = daysUntil(a.dueDate)
-                const lbl     = relLabel(days)
-                const isTight = days !== null && days <= 1
+          <div style={{ ...CARD, padding: '14px 16px' }}>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)', marginBottom: 10 }}>This week</div>
+            <div style={{ display: 'flex', gap: 6, marginBottom: nextPlan ? 12 : 0 }}>
+              {weekdays.map(d => {
+                const isToday = toDateInput(d) === todayStr
                 return (
-                  <button key={a.id}
-                    onClick={() => route && navigate(route, { state: tab ? { tab } : undefined })}
-                    style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '14px 16px', width: '100%', background: 'none', border: 'none', borderBottom: i < shownAlerts.length - 1 ? '1px solid var(--rowline)' : 'none', cursor: 'pointer', textAlign: 'left' }}>
-                    <span style={{ width: 38, height: 38, flexShrink: 0, borderRadius: 11, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)' }}>
-                      <DueIcon size={17} strokeWidth={1.8} />
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.description}</div>
-                    </div>
-                    {lbl && (
-                      <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-                        background: isTight ? (days === 0 ? 'var(--danger-bg)' : 'var(--warning-bg)') : 'transparent',
-                        color: isTight ? (days === 0 ? 'var(--danger)' : 'var(--warning)') : 'var(--text-3)' }}>
-                        {lbl}
-                      </span>
-                    )}
-                    <ChevronRight size={16} style={{ flexShrink: 0, color: 'var(--text-3)', opacity: 0.4 }} />
-                  </button>
+                  <div key={d.toISOString()} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRadius: 12, background: isToday ? 'var(--brand-gradient)' : 'var(--surface-2)' }}>
+                    <div style={{ fontSize: 10, fontWeight: 600, color: isToday ? 'rgba(255,255,255,0.7)' : 'var(--text-3)' }}>{format(d, 'EEE').toUpperCase()}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: isToday ? '#fff' : 'var(--text-1)', marginTop: 2 }}>{format(d, 'd')}</div>
+                  </div>
                 )
               })}
             </div>
-          )}
-          {shownAlerts.length === 0 && !callout && (
-            <div style={{ ...CARD, padding: '24px 20px', textAlign: 'center' }}>
-              <BellOff size={22} style={{ color: 'var(--success)', margin: '0 auto 8px' }} />
-              <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-1)' }}>Nothing due soon</p>
-            </div>
-          )}
+            {nextPlan && (
+              <button onClick={() => navigate('/planner')} style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', flexShrink: 0 }} />
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)', textAlign: 'left' }}>{nextPlan.title}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════
@@ -496,7 +619,7 @@ export default function DashboardPage() {
         {/* ══════════════════════════════════════════════════════════════════
             BOTTOM ROW — Bank Accounts + Money Pulse
         ══════════════════════════════════════════════════════════════════ */}
-        <div className="px-5 md:px-8 pb-8 md:pb-10 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="hidden md:grid px-8 pb-10 grid-cols-2 gap-4">
 
           {/* Bank Accounts */}
           <div style={CARD}>

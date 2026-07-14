@@ -50,9 +50,12 @@ const DOC_TYPES = [
   { value: 'notice',      label: 'Notice',      color: '#E05656' },
   { value: 'maintenance', label: 'Maintenance', color: '#9B59B6' },
   { value: 'insurance',   label: 'Insurance',   color: '#3498DB' },
+  { value: 'title_deed',  label: 'Title Deed',  color: '#C0392B' },
+  { value: 'floor_plan',  label: 'Floor Plan',  color: '#1ABC9C' },
   { value: 'other',       label: 'Other',       color: '#95A5A6' },
 ]
 const docTypeMap = Object.fromEntries(DOC_TYPES.map(t => [t.value, t]))
+const PROPERTY_LEVEL_DOC_TYPES = new Set(['title_deed', 'floor_plan'])
 
 const TENANT_DOCS = [
   { key: 'contract', label: 'Contract', icon: FileText, urlKey: 'contractUrl', field: 'tenantContractUrl' },
@@ -247,8 +250,10 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
       })
       const historyId = historyRef.id
 
-      // 3. Move documents to history sub-collection (keep Storage files, just move Firestore records)
+      // 3. Move tenant-related documents to history sub-collection (keep Storage files, just move Firestore records).
+      // Property-level docs (title deed, floor plan) stay in the live Documents Hub regardless of tenant.
       for (const doc of documents) {
+        if (PROPERTY_LEVEL_DOC_TYPES.has(doc.type)) continue
         await addOwnedHistoryDocument(prop.id, historyId, { name: doc.name, type: doc.type, url: doc.url })
         await deleteOwnedDocument(prop.id, doc.id) // delete Firestore record only, Storage file stays
       }

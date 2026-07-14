@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Syne:wght@700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@600;700;800&family=Syne:wght@700;800&display=swap');
 @import "tailwindcss";
 
 /* ── Design Tokens ────────────────────────────────────────────────────────── */
@@ -28,15 +28,22 @@
   /* Row separator */
   --rowline:  #F2F3F5;
 
-  /* Accent — Indigo Blue */
-  --accent:       #5B6CFF;
-  --accent-hover: #4A5AEE;
-  --accent-light: #EEF0FF;
-  --accent-text:  #5B6CFF;
+  /* Display font — Inter Tight, for large numbers/headings */
+  --font-display: 'Inter Tight', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 
-  /* Brand — gradient (Ask AI, avatar) */
-  --brand-gradient: linear-gradient(135deg, #5B6CFF 0%, #6F53FF 100%);
-  --brand-glow:     0 4px 12px rgba(91, 108, 255, 0.28);
+  /* Accent — Indigo */
+  --accent:       #4A4EDB;
+  --accent-hover: #3D40C0;
+  --accent-light: #F0F0FF;
+  --accent-text:  #4A4EDB;
+
+  /* Brand — gradient (hero card, avatar, Ask AI) */
+  --brand-gradient: linear-gradient(135deg, #7B7FFF 0%, #4A4EDB 100%);
+  --brand-glow:     0 4px 12px rgba(74, 78, 219, 0.28);
+
+  /* Hero card — dark net-worth card */
+  --hero-gradient: linear-gradient(150deg, #15151B 0%, #0A0A0E 100%);
+  --hero-glow:     radial-gradient(circle, rgba(123, 127, 255, 0.35) 0%, transparent 70%);
 
   /* Status */
   --success:        #16A663;
@@ -104,13 +111,13 @@
   --label:    #8b929d;
   --rowline:  #23252B;
 
-  --accent:       #7B8CFF;
-  --accent-hover: #8A99FF;
-  --accent-light: rgba(91, 108, 255, 0.14);
-  --accent-text:  #7B8CFF;
+  --accent:       #9598FF;
+  --accent-hover: #A6A9FF;
+  --accent-light: rgba(123, 127, 255, 0.14);
+  --accent-text:  #9598FF;
 
-  --brand-gradient: linear-gradient(135deg, #6B7CFF 0%, #7B63FF 100%);
-  --brand-glow:     0 4px 14px rgba(91, 108, 255, 0.36);
+  --brand-gradient: linear-gradient(135deg, #8A8DFF 0%, #5B5FEF 100%);
+  --brand-glow:     0 4px 14px rgba(123, 127, 255, 0.36);
 
   --success:        #22C55E;
   --success-bg:     rgba(34, 197, 94, 0.12);
@@ -161,7 +168,7 @@ html {
 
 body {
   margin: 0;
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background-color: var(--bg);
   color: var(--text-1);
   line-height: 1.5;
@@ -283,6 +290,12 @@ input, select, textarea {
 
 :focus-visible {
   outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Subtler ring for controls sitting on a dark surface (e.g. hero card flag toggle) */
+.flag-toggle:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
   outline-offset: 2px;
 }
 
