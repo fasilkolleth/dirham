@@ -107,7 +107,7 @@ export default function RentedPropertySection() {
   const remainingDaysAfterMonths = daysLeft !== null && daysLeft >= 60
     ? Math.round(daysLeft - Math.floor(daysLeft / 30.44) * 30.44) : 0
   const barGrad   = daysLeft === null ? 'var(--accent)'
-                  : daysLeft > 90  ? 'linear-gradient(90deg,#5B6CFF,#6F53FF)'
+                  : daysLeft > 90  ? 'var(--brand-gradient)'
                   : daysLeft > 30  ? 'linear-gradient(90deg,#F08C2E,#f5a623)'
                   : 'linear-gradient(90deg,#E05656,#f87171)'
 
@@ -394,7 +394,7 @@ export default function RentedPropertySection() {
                 </div>
               </div>
 
-              {/* ── Cheque Stepper (Option A) ────────────────────────── */}
+              {/* Cheque Stepper */}
               {(() => {
                 const sorted  = [...cheques].sort((a, b) => Number(a.chequeNumber || 0) - Number(b.chequeNumber || 0))
                 const autoId  = sorted.find(c => c.status !== 'cleared' && c.status !== 'bounced')?.id || sorted[sorted.length - 1]?.id
@@ -406,33 +406,28 @@ export default function RentedPropertySection() {
                 const isDueSoon = !isCl && !isBo && sel?.dueDate && (new Date(sel.dueDate) - new Date()) / 86400000 <= 7
                 const statusLabel = isCl ? 'Paid' : isBo ? 'Bounced' : isDueSoon ? 'Due Soon' : 'Pending'
                 const statusColor = isCl ? 'var(--success)' : isBo ? 'var(--danger)' : isDueSoon ? 'var(--warning)' : 'var(--accent)'
-                const detailBg    = isCl ? 'var(--success-bg)' : isBo ? 'var(--danger-bg)' : isDueSoon ? 'var(--warning-bg)' : 'var(--surface-2)'
-                const detailBorder = isCl ? 'var(--success-border)' : isBo ? 'var(--danger-border)' : isDueSoon ? 'var(--warning-border)' : 'var(--border)'
 
                 return (
-                  /* Card with subtle blue-tinted gradient background */
                   <div style={{
-                    background: 'linear-gradient(150deg, var(--surface) 0%, rgba(91,108,255,0.03) 100%)',
+                    background: 'linear-gradient(150deg, var(--surface) 0%, var(--accent-light) 100%)',
                     border: '1px solid var(--border)',
                     borderRadius: 20,
-                    boxShadow: '0 4px 24px rgba(91,108,255,0.06), var(--shadow-card)',
+                    boxShadow: '0 4px 24px rgba(74,78,219,0.06), var(--shadow-card)',
                     overflow: 'hidden',
                   }}>
 
-                    {/* Header — uppercase label matching Annual Rent / Landlord style */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid rgba(91,108,255,0.07)', background: 'rgba(91,108,255,0.02)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid var(--border)', background: 'var(--accent-light)' }}>
                       <div>
                         <p style={{ margin: '0 0 2px', fontSize: 10, fontWeight: 700, color: 'var(--label)', textTransform: 'uppercase', letterSpacing: '0.09em' }}>Cheques</p>
                         {cheques.length > 0 && <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)' }}>{cleared} of {cheques.length} paid</p>}
                       </div>
-                      {/* Outline Add button — de-emphasised, consistent with top edit/delete */}
                       <button onClick={openAddCheque} style={{
                         display: 'flex', alignItems: 'center', gap: 5,
                         height: 30, padding: '0 13px', borderRadius: 9,
                         fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
                         background: 'transparent',
                         color: 'var(--accent)',
-                        border: '1.5px solid rgba(91,108,255,0.3)',
+                        border: '1.5px solid rgba(74,78,219,0.3)',
                         boxShadow: 'none',
                       }}>
                         <Plus size={12} strokeWidth={2.5} /> Add
@@ -445,17 +440,15 @@ export default function RentedPropertySection() {
                       </button>
                     ) : (
                       <>
-                        {/* Stepper circles + connectors */}
                         <div style={{ padding: '22px 22px 4px', display: 'flex', alignItems: 'center' }}>
                           {sorted.map((c, idx) => {
                             const cl = c.status === 'cleared'
                             const bo = c.status === 'bounced'
                             const isActive = c.id === activeId
-                            /* connector: green→blue gradient at progress boundary */
                             const nextCl = idx < sorted.length - 1 && sorted[idx + 1]?.status === 'cleared'
                             const connBg = cl
                               ? (nextCl ? 'var(--success)' : 'linear-gradient(90deg, var(--success), var(--accent))')
-                              : 'rgba(91,108,255,0.1)'
+                              : 'var(--accent-light)'
                             return (
                               <Fragment key={c.id}>
                                 <button
@@ -463,23 +456,22 @@ export default function RentedPropertySection() {
                                   style={{
                                     width: 40, height: 40, borderRadius: '50%', flexShrink: 0,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    cursor: 'pointer', border: 'none', fontFamily: 'inherit', fontWeight: 800, fontSize: 13,
-                                    /* Softer green: outlined instead of solid fill */
+                                    cursor: 'pointer', fontFamily: 'inherit', fontWeight: 800, fontSize: 13,
                                     background: cl
                                       ? 'var(--success-bg)'
                                       : bo
                                         ? 'var(--danger-bg)'
                                         : isActive
-                                          ? 'linear-gradient(135deg, #5B6CFF, #6F53FF)'
-                                          : 'rgba(91,108,255,0.06)',
+                                          ? 'var(--brand-gradient)'
+                                          : 'var(--accent-light)',
                                     border: cl
                                       ? '2px solid var(--success)'
                                       : bo
                                         ? '2px solid var(--danger)'
                                         : 'none',
-                                    color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'rgba(91,108,255,0.45)',
+                                    color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'var(--accent)',
                                     boxShadow: isActive && !cl && !bo
-                                      ? '0 0 0 4px rgba(91,108,255,0.12), 0 4px 14px rgba(91,108,255,0.4)'
+                                      ? 'var(--brand-glow)'
                                       : 'none',
                                     transform: isActive ? 'scale(1.08)' : 'scale(1)',
                                     transition: 'all .25s cubic-bezier(0.34,1.56,0.64,1)',
@@ -495,7 +487,6 @@ export default function RentedPropertySection() {
                           })}
                         </div>
 
-                        {/* Month labels */}
                         <div style={{ padding: '4px 22px 16px', display: 'flex', alignItems: 'flex-start' }}>
                           {sorted.map((c, idx) => (
                             <Fragment key={c.id}>
@@ -509,21 +500,17 @@ export default function RentedPropertySection() {
                           ))}
                         </div>
 
-                        {/* Selected cheque detail — physical cheque style */}
                         {sel && (
                           <div style={{ margin: '0 14px 16px', borderRadius: 14, overflow: 'hidden', boxShadow: '0 4px 24px rgba(0,0,0,0.10), 0 1px 4px rgba(0,0,0,0.06)', transition: 'all .25s ease' }}>
                             <div style={{
-                              /* Parchment paper — warm cream tinted by status */
                               background: isCl ? '#F0FFF6' : isBo ? '#FFF5F5' : '#FFFDF5',
                               padding: '14px 16px',
                               position: 'relative', overflow: 'hidden',
                               border: `1px solid ${isCl ? 'rgba(22,166,99,0.2)' : isBo ? 'rgba(224,86,86,0.15)' : 'rgba(0,0,0,0.08)'}`,
                               borderRadius: 14,
                             }}>
-                              {/* Subtle ruling lines — characteristic cheque paper */}
                               <div style={{ position: 'absolute', inset: 0, backgroundImage: 'repeating-linear-gradient(to bottom, transparent, transparent 21px, rgba(0,0,0,0.025) 21px, rgba(0,0,0,0.025) 22px)', pointerEvents: 'none' }} />
 
-                              {/* Row 1: Cheque number + rubber-stamp status */}
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10, position: 'relative', zIndex: 1 }}>
                                 <div>
                                   <p style={{ margin: 0, fontSize: 9.5, fontWeight: 700, color: 'rgba(0,0,0,0.35)', textTransform: 'uppercase', letterSpacing: '0.12em', fontFamily: 'monospace' }}>
@@ -535,7 +522,6 @@ export default function RentedPropertySection() {
                                     </p>
                                   )}
                                 </div>
-                                {/* Rubber stamp — slightly rotated */}
                                 <span style={{
                                   fontSize: 9.5, fontWeight: 800, letterSpacing: '0.12em',
                                   color: statusColor,
@@ -550,10 +536,8 @@ export default function RentedPropertySection() {
                                 </span>
                               </div>
 
-                              {/* Divider rule */}
                               <div style={{ height: '1px', background: 'rgba(0,0,0,0.08)', margin: '0 0 12px', position: 'relative', zIndex: 1 }} />
 
-                              {/* Amount */}
                               <div style={{ position: 'relative', zIndex: 1, marginBottom: 12 }}>
                                 <p style={{ margin: '0 0 2px', fontSize: 9, fontWeight: 700, color: 'rgba(0,0,0,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Amount</p>
                                 <p style={{ margin: 0, fontSize: 24, fontWeight: 800, color: 'rgba(0,0,0,0.82)', letterSpacing: '-0.01em' }}>
@@ -561,10 +545,8 @@ export default function RentedPropertySection() {
                                 </p>
                               </div>
 
-                              {/* Divider rule */}
                               <div style={{ height: '1px', background: 'rgba(0,0,0,0.06)', margin: '0 0 10px', position: 'relative', zIndex: 1 }} />
 
-                              {/* Row 3: Due date + Edit */}
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', zIndex: 1 }}>
                                 <div>
                                   <p style={{ margin: '0 0 2px', fontSize: 9, fontWeight: 700, color: 'rgba(0,0,0,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Due Date</p>
@@ -1017,7 +999,7 @@ function DocumentsHub({ documents, onAdd, onDelete, compact = false }) {
             {documents.length > 0 && <p style={{ margin: '1px 0 0', fontSize: compact ? 11 : 12, color: 'var(--text-3)' }}>{documents.length} file{documents.length !== 1 ? 's' : ''}</p>}
           </div>
         </div>
-        <button onClick={onAdd} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'transparent', border: '1.5px solid rgba(91,108,255,0.3)', padding: '5px 11px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit' }}>
+        <button onClick={onAdd} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'transparent', border: '1.5px solid rgba(74,78,219,0.3)', padding: '5px 11px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit' }}>
           <Plus size={12} strokeWidth={2.5} /> Upload
         </button>
       </div>
@@ -1056,7 +1038,7 @@ function DocumentsHub({ documents, onAdd, onDelete, compact = false }) {
                 {/* Actions */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                   <a href={document.url} target="_blank" rel="noopener noreferrer"
-                    style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(91,108,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
+                    style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
                     <ExternalLink size={13} />
                   </a>
                   <button onClick={() => onDelete(document)}
@@ -1134,7 +1116,7 @@ function ContractHistoryEntry({ entry, propId, currency, isLast }) {
                   <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{doc.name}</p>
                   <span style={{ fontSize: 9.5, fontWeight: 700, color, background: `${color}12`, padding: '1px 6px', borderRadius: 3, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{doc.type}</span>
                 </div>
-                <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(91,108,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)', flexShrink: 0 }}>
+                <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)', flexShrink: 0 }}>
                   <ExternalLink size={12} />
                 </a>
               </div>

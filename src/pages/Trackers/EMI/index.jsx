@@ -180,8 +180,8 @@ export default function EMIPage() {
             className="overflow-hidden"
             style={{
               borderRadius: 'var(--radius-lg)',
-              background: 'linear-gradient(135deg, #5B6CFF 0%, #6F53FF 100%)',
-              boxShadow: '0 8px 32px rgba(91,108,255,0.28)',
+              background: 'var(--brand-gradient)',
+              boxShadow: 'var(--brand-glow)',
             }}
           >
             <div className="px-5 py-5 flex items-end justify-between gap-4">
@@ -411,7 +411,7 @@ function EMIRecordRow({ emi, currency, onEdit, onDelete, isClosed = false }) {
       <div
         className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5"
         style={{
-          background: isClosed ? 'rgba(22,166,99,0.10)' : 'rgba(91,108,255,0.10)',
+          background: isClosed ? 'rgba(22,166,99,0.10)' : 'var(--accent-light)',
           color: isClosed ? 'var(--success)' : 'var(--accent)',
         }}
       >
@@ -474,7 +474,7 @@ function EMIRecordRow({ emi, currency, onEdit, onDelete, isClosed = false }) {
                 width: `${isClosed ? 100 : Math.min(100, paidPct)}%`,
                 background: (isClosed || isEndingSoon)
                   ? 'var(--success)'
-                  : 'linear-gradient(90deg, #5B6CFF 0%, #7B5CFF 100%)',
+                  : 'var(--brand-gradient)',
                 transition: 'width 0.5s ease',
               }}
             />

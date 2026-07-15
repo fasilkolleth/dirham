@@ -27,7 +27,7 @@ export default function PropertiesPage() {
     <Layout>
 
       {/* Mobile header */}
-      <Header className="md:hidden" title="Properties" hideCurrency />
+      <Header className="md:hidden" flat title="Properties" hideCurrency />
 
       {/* Desktop inline header */}
       <div className="hidden md:block px-8 pt-8 pb-0">

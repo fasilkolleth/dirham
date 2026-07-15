@@ -18,7 +18,7 @@ export default function AuthPage() {
             <LogoMark size={88} />
           </div>
           <div className="text-center">
-            <h1 className="text-[28px] font-bold text-white tracking-tight">Dirham</h1>
+            <h1 className="text-[28px] font-bold text-white tracking-tight">Nest</h1>
             <p className="text-[14px] text-[#96969E] mt-2 leading-relaxed max-w-[240px]">
               Track budgets, EMIs, properties, and your complete financial picture.
             </p>

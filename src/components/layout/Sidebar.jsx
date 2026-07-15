@@ -12,7 +12,7 @@ const tabs = [
   { to: '/planner',    icon: CalendarHeart,    label: 'Plan' },
 ]
 
-function DirhamLogoTile() {
+function NestLogoTile() {
   return (
     <div style={{
       width: 34, height: 34, borderRadius: 10,
@@ -43,10 +43,10 @@ export function Sidebar() {
 
       {/* Logo */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '22px 20px 18px' }}>
-        <DirhamLogoTile />
+        <NestLogoTile />
         <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
           <span style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em', color: 'var(--text-1)' }}>
-            Dirham
+            Nest
           </span>
           <span style={{ fontSize: 11, color: 'var(--text-3)', fontWeight: 500 }}>
             Personal finance

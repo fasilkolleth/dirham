@@ -774,7 +774,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
   const buildShareText = () => {
     const lines = [
       `💳 What I Owe`,
-      `Dirham Finance · ${today}`,
+      `Nest Finance · ${today}`,
       ``,
       `Amount owed to ${name}`,
       `${'─'.repeat(34)}`,

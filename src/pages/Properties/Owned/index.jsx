@@ -212,7 +212,7 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
   const daysLeft = endD ? Math.max(0, Math.ceil((endD - today) / 86400000)) : null
   const daysColor = daysLeft === null ? 'var(--text-2)' : daysLeft > 90 ? 'var(--accent)' : daysLeft > 30 ? 'var(--warning)' : 'var(--danger)'
   const barGrad   = daysLeft === null ? 'var(--accent)'
-                  : daysLeft > 90  ? 'linear-gradient(90deg,#5B6CFF,#6F53FF)'
+                  : daysLeft > 90  ? 'var(--brand-gradient)'
                   : daysLeft > 30  ? 'linear-gradient(90deg,#F08C2E,#f5a623)'
                   : 'linear-gradient(90deg,#E05656,#f87171)'
   const daysDisplay = daysLeft === null ? { value: '—', unit: '' }
@@ -431,7 +431,7 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
           </div>
         </div>
 
-        {/* Cheque Stepper (Option A) */}
+        {/* Cheque Stepper */}
         {(() => {
           const sorted  = [...cheques].sort((a, b) => Number(a.chequeNumber || 0) - Number(b.chequeNumber || 0))
           const autoId  = sorted.find(c => c.status !== 'cleared' && c.status !== 'bounced')?.id || sorted[sorted.length - 1]?.id
@@ -442,13 +442,13 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
           const statusLabel = isCl ? 'Received' : isBo ? 'Bounced' : isDueSoon ? 'Due Soon' : 'Pending'
           const statusColor = isCl ? 'var(--success)' : isBo ? 'var(--danger)' : isDueSoon ? 'var(--warning)' : 'var(--accent)'
           return (
-            <div style={{ background: 'linear-gradient(150deg, var(--surface) 0%, rgba(91,108,255,0.03) 100%)', border: '1px solid var(--border)', borderRadius: 20, boxShadow: '0 4px 24px rgba(91,108,255,0.06)', overflow: 'hidden' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid rgba(91,108,255,0.07)', background: 'rgba(91,108,255,0.02)' }}>
+            <div style={{ background: 'linear-gradient(150deg, var(--surface) 0%, var(--accent-light) 100%)', border: '1px solid var(--border)', borderRadius: 20, boxShadow: '0 4px 24px rgba(74,78,219,0.06)', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid var(--border)', background: 'var(--accent-light)' }}>
                 <div>
                   <p style={{ margin: '0 0 2px', fontSize: 10, fontWeight: 700, color: 'var(--label)', textTransform: 'uppercase', letterSpacing: '0.09em' }}>Cheques</p>
                   {cheques.length > 0 && <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)' }}>{cleared} of {cheques.length} received</p>}
                 </div>
-                <button onClick={openAddCheque} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 13px', borderRadius: 9, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: 'transparent', color: 'var(--accent)', border: '1.5px solid rgba(91,108,255,0.3)' }}>
+                <button onClick={openAddCheque} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 13px', borderRadius: 9, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: 'transparent', color: 'var(--accent)', border: '1.5px solid rgba(74,78,219,0.3)' }}>
                   <Plus size={12} strokeWidth={2.5} /> Add
                 </button>
               </div>
@@ -460,10 +460,10 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
                     {sorted.map((c, idx) => {
                       const cl = c.status === 'cleared'; const bo = c.status === 'bounced'; const isActive = c.id === activeId
                       const nextCl = idx < sorted.length - 1 && sorted[idx + 1]?.status === 'cleared'
-                      const connBg = cl ? (nextCl ? 'var(--success)' : 'linear-gradient(90deg, var(--success), var(--accent))') : 'rgba(91,108,255,0.1)'
+                      const connBg = cl ? (nextCl ? 'var(--success)' : 'linear-gradient(90deg, var(--success), var(--accent))') : 'var(--accent-light)'
                       return (
                         <Fragment key={c.id}>
-                          <button onClick={() => setSelectedChequeId(c.id)} style={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', border: cl ? '2px solid var(--success)' : bo ? '2px solid var(--danger)' : 'none', fontFamily: 'inherit', fontWeight: 800, fontSize: 13, background: cl ? 'var(--success-bg)' : bo ? 'var(--danger-bg)' : isActive ? 'linear-gradient(135deg,#5B6CFF,#6F53FF)' : 'rgba(91,108,255,0.06)', color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'rgba(91,108,255,0.45)', boxShadow: isActive && !cl && !bo ? '0 0 0 4px rgba(91,108,255,0.12), 0 4px 14px rgba(91,108,255,0.4)' : 'none', transform: isActive ? 'scale(1.08)' : 'scale(1)', transition: 'all .25s cubic-bezier(0.34,1.56,0.64,1)' }}>
+                          <button onClick={() => setSelectedChequeId(c.id)} style={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', border: cl ? '2px solid var(--success)' : bo ? '2px solid var(--danger)' : 'none', fontFamily: 'inherit', fontWeight: 800, fontSize: 13, background: cl ? 'var(--success-bg)' : bo ? 'var(--danger-bg)' : isActive ? 'var(--brand-gradient)' : 'var(--accent-light)', color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'var(--accent)', boxShadow: isActive && !cl && !bo ? 'var(--brand-glow)' : 'none', transform: isActive ? 'scale(1.08)' : 'scale(1)', transition: 'all .25s cubic-bezier(0.34,1.56,0.64,1)' }}>
                             {cl ? <Check size={17} strokeWidth={2.5} /> : (c.chequeNumber || idx + 1)}
                           </button>
                           {idx < sorted.length - 1 && <div style={{ flex: 1, height: 3, background: connBg, borderRadius: 999, margin: '0 3px', transition: 'background .4s' }} />}
@@ -929,7 +929,7 @@ function TenantHistoryEntry({ tenant, propId, currency, deleteMutation, isFirst 
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                    <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ width: 32, height: 32, borderRadius: '50%', background: 'rgba(91,108,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}><ExternalLink size={14} /></a>
+                    <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}><ExternalLink size={14} /></a>
                     {!doc.legacy && (
                       <button onClick={() => handleDocRemove(doc)} style={{ width: 32, height: 32, borderRadius: '50%', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)' }} className="md:opacity-0 md:group-hover:opacity-100 hover:text-[var(--danger)] transition-opacity"><Trash2 size={14} /></button>
                     )}
@@ -1073,7 +1073,7 @@ function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: compact ? '12px 16px' : '16px 20px', borderBottom: documents.length > 0 ? '1px solid var(--rowline)' : 'none' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 8 : 12 }}>
           {!compact && (
-            <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'rgba(91,108,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <FileText size={18} color="var(--accent)" strokeWidth={1.6} />
             </div>
           )}
@@ -1082,7 +1082,7 @@ function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
             {documents.length > 0 && <p style={{ margin: '1px 0 0', fontSize: compact ? 11 : 12, color: 'var(--text-3)' }}>{documents.length} file{documents.length !== 1 ? 's' : ''}</p>}
           </div>
         </div>
-        <button onClick={onAdd} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'transparent', border: '1.5px solid rgba(91,108,255,0.3)', padding: '5px 11px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit' }}>
+        <button onClick={onAdd} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--accent)', background: 'transparent', border: '1.5px solid rgba(74,78,219,0.3)', padding: '5px 11px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit' }}>
           <Plus size={12} strokeWidth={2.5} /> Upload
         </button>
       </div>
@@ -1109,7 +1109,7 @@ function OwnedDocumentsHub({ documents, onAdd, onDelete, compact = false }) {
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                  <a href={document.url} target="_blank" rel="noopener noreferrer" style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(91,108,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
+                  <a href={document.url} target="_blank" rel="noopener noreferrer" style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
                     <ExternalLink size={13} />
                   </a>
                   <button onClick={() => onDelete(document)} style={{ width: 30, height: 30, borderRadius: '50%', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)' }} className="md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:text-[var(--danger)] hover:bg-[var(--danger-bg)]">

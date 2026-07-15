@@ -144,6 +144,7 @@ export default function BudgetPage() {
       {/* ── Mobile header ────────────────────────────────────────────── */}
       <Header
         className="md:hidden"
+        flat
         title="Budget"
         rightAction={
           <div className="flex items-center gap-2">
@@ -594,7 +595,7 @@ function RemainingToPay({ items, currency, className }) {
       ) : (
         <div>
           {pending.map((item, i) => (
-            <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 20px', borderBottom: i < pending.length - 1 ? '1px solid var(--rowline)' : 'none' }}>
+            <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 20px', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
               <CategoryIcon name={item.category} type={item.type} />
               <span style={{ fontSize: 13.5, color: 'var(--text-1)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {item.category}
@@ -618,7 +619,7 @@ function BudgetSummaryPanel({ items, currency, totalPlannedExp, totalExpenses })
     ? 'linear-gradient(90deg,#E05656,#f87171)'
     : spentPct >= 80
       ? 'linear-gradient(90deg,#F08C2E,#f5a623)'
-      : 'linear-gradient(90deg,#5B6CFF,#6F53FF)'
+      : 'var(--brand-gradient)'
 
   const overBudget = items.filter(
     i => i.type === 'expense' && Number(i.actual) > Number(i.planned) && Number(i.planned) > 0
@@ -665,7 +666,7 @@ function BudgetSummaryPanel({ items, currency, totalPlannedExp, totalExpenses })
             {overBudget.map((item, i) => {
               const over = Number(item.actual) - Number(item.planned)
               return (
-                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 20px', borderBottom: i < overBudget.length - 1 ? '1px solid var(--rowline)' : 'none' }}>
+                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 20px', borderTop: i > 0 ? '1px solid var(--rowline)' : 'none' }}>
                   <CategoryIcon name={item.category} type={item.type} />
                   <span style={{ fontSize: 13.5, color: 'var(--text-1)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.category}</span>
                   <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--danger)', flexShrink: 0 }}>+{fmt(over, currency)}</span>

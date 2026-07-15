@@ -38,7 +38,7 @@ export default function TrackersPage() {
   return (
     <Layout>
       {/* Mobile header */}
-      <Header className="md:hidden" title="Trackers" />
+      <Header className="md:hidden" flat title="Trackers" />
 
       {/* Desktop inline header */}
       <div className="hidden md:flex items-start justify-between gap-6 px-8 pt-8 pb-0">

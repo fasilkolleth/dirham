@@ -90,7 +90,7 @@ export default function BankBalancesPage() {
         {accounts.length > 0 && (
           <Card
             className="overflow-hidden"
-            style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #2F8AF5 100%)', border: 'none', boxShadow: '0 8px 32px rgba(91, 108, 255, 0.28)' }}
+            style={{ background: 'var(--brand-gradient)', border: 'none', boxShadow: 'var(--brand-glow)' }}
           >
             <CardContent className="pt-4">
               <div className="flex items-start justify-between gap-3">

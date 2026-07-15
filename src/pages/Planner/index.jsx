@@ -21,7 +21,7 @@ import { FAB } from '@/components/shared/FAB'
 import { usePlans } from '@/hooks/usePlans'
 import { useCalendarSync } from '@/hooks/useCalendarSync'
 import { updatePlan } from '@/services/firestore'
-import { getWeekendDates, getWeekdayDates, toDateInput, fromDateInput } from '@/utils/dateHelpers'
+import { getWeekendDates, toDateInput, fromDateInput } from '@/utils/dateHelpers'
 import { cn } from '@/utils/cn'
 import toast from 'react-hot-toast'
 
@@ -66,7 +66,6 @@ export default function PlannerPage() {
   const { sat, sun } = getWeekendDates(today)
   const satStr = toDateInput(sat)
   const sunStr = toDateInput(sun)
-  const weekdays = getWeekdayDates(today)
 
   const satPlans = plansByDate.get(satStr) || []
   const sunPlans = plansByDate.get(sunStr) || []
@@ -139,7 +138,7 @@ export default function PlannerPage() {
 
   return (
     <Layout>
-      <Header className="md:hidden" title="Planner" hideCurrency />
+      <Header className="md:hidden" flat title="Planner" hideCurrency />
 
       <div className="hidden md:block px-8 pt-8 pb-2">
         <h1 style={{ margin: 0, fontSize: 27, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text-1)', lineHeight: 1.2 }}>
@@ -154,15 +153,11 @@ export default function PlannerPage() {
 
         <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
           <div className="md:grid md:grid-cols-[1fr_300px] md:gap-6 md:items-start">
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <DayColumn label="Saturday" dateStr={satStr} dateLabel={format(sat, 'MMMM d')} isToday={isToday(sat)}
-                  dayPlans={satPlans} onAdd={openAdd} onEdit={openEdit} onToggle={handleToggle} />
-                <DayColumn label="Sunday" dateStr={sunStr} dateLabel={format(sun, 'MMMM d')} isToday={isToday(sun)}
-                  dayPlans={sunPlans} onAdd={openAdd} onEdit={openEdit} onToggle={handleToggle} />
-              </div>
-
-              <WeekdayStrip weekdays={weekdays} plansByDate={plansByDate} onAdd={openAdd} onToggle={handleToggle} onEdit={openEdit} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <DayColumn label="Saturday" dateStr={satStr} dateLabel={format(sat, 'MMMM d')} isToday={isToday(sat)}
+                dayPlans={satPlans} onAdd={openAdd} onEdit={openEdit} onToggle={handleToggle} />
+              <DayColumn label="Sunday" dateStr={sunStr} dateLabel={format(sun, 'MMMM d')} isToday={isToday(sun)}
+                dayPlans={sunPlans} onAdd={openAdd} onEdit={openEdit} onToggle={handleToggle} />
             </div>
 
             <MonthPeek
@@ -333,53 +328,10 @@ function DayColumn({ label, dateStr, dateLabel, isToday: today, dayPlans, onAdd,
   )
 }
 
-// ─── Weekday Strip (collapsed by default) ────────────────────────────────────
-
-function WeekdayStrip({ weekdays, plansByDate, onAdd, onToggle, onEdit }) {
-  const [expanded, setExpanded] = useState(false)
-  const totalCount = weekdays.reduce((s, d) => s + (plansByDate.get(toDateInput(d))?.length || 0), 0)
-
-  return (
-    <Card>
-      <CardContent className="pt-4 pb-4">
-        <button onClick={() => setExpanded(v => !v)} className="w-full flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold text-[var(--text-1)]">Weekdays</p>
-            {totalCount > 0 && <span className="text-[11px] text-[var(--text-3)]">{totalCount} planned</span>}
-          </div>
-          <ChevronDown size={15} className={cn('text-[var(--text-3)] transition-transform', expanded && 'rotate-180')} />
-        </button>
-        {expanded && (
-          <div className="mt-3 space-y-3">
-            {weekdays.map(d => {
-              const dateStr = toDateInput(d)
-              const dayPlans = plansByDate.get(dateStr) || []
-              return (
-                <div key={dateStr}>
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="text-xs font-semibold text-[var(--text-2)]">{format(d, 'EEEE, d MMM')}</p>
-                    <button onClick={() => onAdd(dateStr)} className="text-[var(--accent)]"><Plus size={13} /></button>
-                  </div>
-                  <div>
-                    {dayPlans.map(plan => (
-                      <PlanRow key={plan.id} plan={plan} onEdit={() => onEdit(plan)} onToggle={() => onToggle(plan)} />
-                    ))}
-                    {dayPlans.length === 0 && <p className="text-[11px] text-[var(--text-3)] py-1">Nothing planned</p>}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
 // ─── Month Peek (compact calendar; sidebar on desktop, accordion on mobile) ──
 
 function MonthPeek({ monthCursor, onPrevMonth, onNextMonth, plansByDate, selectedDateStr, onSelectDate, weekendStrs, onAdd, onToggle, onEdit, className }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(true)
 
   const gridStart = startOfWeek(startOfMonth(monthCursor), { weekStartsOn: 1 })
   const gridEnd = endOfWeek(endOfMonth(monthCursor), { weekStartsOn: 1 })

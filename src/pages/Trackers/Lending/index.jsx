@@ -70,7 +70,7 @@ function buildDateLine(dateLent, agreedDueDate) {
 
 function StatusPill({ status }) {
   const cfg = {
-    active: { label: 'Active', bg: 'rgba(91,108,255,0.10)', color: 'var(--accent)' },
+    active: { label: 'Active', bg: 'var(--accent-light)', color: 'var(--accent)' },
     partially_repaid: { label: 'Partial', bg: 'rgba(240,140,46,0.10)', color: 'var(--warning)' },
     settled: { label: 'Settled', bg: 'rgba(22,166,99,0.10)', color: 'var(--success)' },
   }
@@ -225,8 +225,8 @@ export default function LendingPage() {
             className="overflow-hidden"
             style={{
               borderRadius: 'var(--radius-lg)',
-              background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)',
-              boxShadow: '0 8px 32px rgba(91,108,255,0.28)',
+              background: 'var(--brand-gradient)',
+              boxShadow: 'var(--brand-glow)',
             }}
           >
             <div className="px-5 py-5 flex items-end justify-between gap-4">
@@ -391,7 +391,7 @@ function PersonGroupCard({ group, activeCurrency, onAddRecord, onEditRecord, onD
               style={{
                 background: allSettled
                   ? 'linear-gradient(135deg, #16A663 0%, #0E8A50 100%)'
-                  : 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)',
+                  : 'var(--brand-gradient)',
               }}
             >
               {allSettled ? <CheckCircle2 size={20} /> : getInitials(name)}
@@ -531,7 +531,7 @@ function RecordRow({ lending, onEdit, onDelete, onRepay, isSettled = false }) {
       <div
         className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5"
         style={{
-          background: isSettled ? 'rgba(22,166,99,0.10)' : 'rgba(91,108,255,0.10)',
+          background: isSettled ? 'rgba(22,166,99,0.10)' : 'var(--accent-light)',
           color: isSettled ? 'var(--success)' : 'var(--accent)',
         }}
       >
@@ -696,7 +696,7 @@ function ContactPickerModal({ open, onClose, contacts, suggestions = [], onSelec
                   onMouseEnter={e => e.currentTarget.style.background = 'var(--surface-2)'}
                   onMouseLeave={e => e.currentTarget.style.background = ''}>
                   <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 select-none"
-                    style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)' }}>
+                    style={{ background: 'var(--brand-gradient)' }}>
                     {getInitials(c.name)}
                   </div>
                   <span className="text-sm font-semibold text-[var(--text-1)]">{c.name}</span>
@@ -718,7 +718,7 @@ function ContactPickerModal({ open, onClose, contacts, suggestions = [], onSelec
                       onMouseEnter={e => e.currentTarget.style.background = 'var(--surface-2)'}
                       onMouseLeave={e => e.currentTarget.style.background = ''}>
                       <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 select-none"
-                        style={{ background: 'linear-gradient(135deg, #8A94FF 0%, #A78BFF 100%)' }}>
+                        style={{ background: 'linear-gradient(135deg, #8A8DFF 0%, #5B5FEF 100%)' }}>
                         {getInitials(name)}
                       </div>
                       <span className="text-sm font-semibold text-[var(--text-1)]">{name}</span>
@@ -765,7 +765,7 @@ function LendingFormModal({ open, onClose, editId, form, setForm, onSave, saving
             className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-colors"
             style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
             <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 select-none"
-              style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)' }}>
+              style={{ background: 'var(--brand-gradient)' }}>
               {getInitials(contactName)}
             </div>
             <span className="text-sm font-semibold flex-1" style={{ color: contactName ? 'var(--text-1)' : 'var(--text-3)' }}>
@@ -842,7 +842,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
   const buildShareText = () => {
     const lines = [
       `💰 Payment Statement`,
-      `Dirham Finance · ${today}`,
+      `Nest Finance · ${today}`,
       ``,
       `Outstanding balances for ${name}`,
       `${'─'.repeat(34)}`,
@@ -884,7 +884,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
           <X size={16} />
         </button>
         <div className="overflow-y-auto flex-1">
-          <div className="px-6 pt-8 pb-7 text-center" style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)' }}>
+          <div className="px-6 pt-8 pb-7 text-center" style={{ background: 'var(--brand-gradient)' }}>
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center mx-auto mb-3" style={{ background: 'rgba(255,255,255,0.18)', backdropFilter: 'blur(8px)' }}>
               <HandCoins size={22} className="text-white" />
             </div>
@@ -895,7 +895,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
             <p className="text-[10px] uppercase tracking-widest mb-2" style={{ color: 'var(--text-3)' }}>Prepared for</p>
             <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0 select-none"
-                style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)' }}>
+                style={{ background: 'var(--brand-gradient)' }}>
                 {getInitials(name)}
               </div>
               <p className="text-xl font-extrabold text-[var(--text-1)]" style={{ letterSpacing: '-0.03em' }}>{name}</p>
@@ -929,7 +929,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
                       </div>
                     </div>
                     <div className="h-1.5 rounded-full overflow-hidden mb-2" style={{ background: 'var(--surface-2)' }}>
-                      <div className="h-full rounded-full" style={{ width: `${progress}%`, background: 'linear-gradient(90deg, #5B6CFF 0%, #7B5CFF 100%)' }} />
+                      <div className="h-full rounded-full" style={{ width: `${progress}%`, background: 'var(--brand-gradient)' }} />
                     </div>
                     {r.agreedDueDate && <p className="text-xs" style={{ color: 'var(--text-3)' }}>Due: {formatDate(r.agreedDueDate)}</p>}
                   </div>
@@ -937,7 +937,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
               })}
             </div>
           </div>
-          <div className="mx-5 my-4 px-5 py-4 rounded-2xl" style={{ background: 'linear-gradient(135deg, rgba(91,108,255,0.08) 0%, rgba(123,92,255,0.08) 100%)', border: '1px solid rgba(91,108,255,0.18)' }}>
+          <div className="mx-5 my-4 px-5 py-4 rounded-2xl" style={{ background: 'linear-gradient(135deg, rgba(74,78,219,0.08) 0%, rgba(123,127,255,0.08) 100%)', border: '1px solid rgba(74,78,219,0.18)' }}>
             <p className="text-xs mb-1" style={{ color: 'var(--text-3)' }}>Total Outstanding</p>
             <p className="text-2xl font-extrabold" style={{ color: 'var(--accent)', letterSpacing: '-0.03em' }}>
               {fmt(totalOutstanding, activeCurrency)}
@@ -951,7 +951,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
             {copied ? 'Copied!' : 'Copy Text'}
           </button>
           <button onClick={handleShare} className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-semibold text-white"
-            style={{ background: 'linear-gradient(135deg, #5B6CFF 0%, #7B5CFF 100%)' }}>
+            style={{ background: 'var(--brand-gradient)' }}>
             <Share2 size={15} />
             Share
           </button>
