@@ -5,7 +5,7 @@ import {
   Plus, RotateCcw, CreditCard, BarChart2, ArrowUpRight, Check,
   TrendingUp, TrendingDown, Sparkles, Moon, Sun,
   ChevronRight, Landmark, Wallet, BellOff, CalendarClock,
-  Receipt, FileText, Users, Clock, Search,
+  Receipt, FileText, Users, Clock, Search, Eye, EyeOff,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { FlagCurrencySwitcher } from '@/components/shared/FlagCurrencySwitcher'
@@ -86,6 +86,7 @@ function buildCallout(sorted) {
 export default function DashboardPage() {
   const [showNotifications, setShowNotifications] = useState(false)
   const [selectedDay, setSelectedDay] = useState(() => toDateInput(new Date()))
+  const [balancesHidden, setBalancesHidden] = useState(false)
   const navigate = useNavigate()
 
   const { user, calendarToken }  = useAuth()
@@ -253,7 +254,7 @@ export default function DashboardPage() {
         {/* ══════════════════════════════════════════════════════════════════
             MOBILE HEADER — greeting + avatar + controls
         ══════════════════════════════════════════════════════════════════ */}
-        <div className="md:hidden px-5 pb-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)' }}>
+        <div className="md:hidden px-5 pb-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}>
           {/* Row 1: greeting left, search + avatar right */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div>
@@ -342,19 +343,38 @@ export default function DashboardPage() {
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: 'rgba(255,255,255,0.5)' }}>
                   Net worth · {accounts.length} account{accounts.length !== 1 ? 's' : ''}
                 </span>
-                <FlagCurrencySwitcher size={28} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <FlagCurrencySwitcher size={28} />
+                  <button
+                    onClick={() => setBalancesHidden(v => !v)}
+                    aria-label={balancesHidden ? 'Show balances' : 'Hide balances'}
+                    style={{ width: 28, height: 28, borderRadius: '50%', background: 'rgba(255,255,255,0.14)', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    {balancesHidden ? <EyeOff size={14} strokeWidth={2} /> : <Eye size={14} strokeWidth={2} />}
+                  </button>
+                </div>
               </div>
               <div style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: '#fff' }}>
-                {fmtKpi(netWorth)}
+                <span style={{ display: 'inline-block', filter: balancesHidden ? 'blur(9px)' : 'blur(0px)', userSelect: balancesHidden ? 'none' : 'auto', transition: 'filter .25s ease' }}>
+                  {fmtKpi(netWorth)}
+                </span>
               </div>
               <div style={{ display: 'flex', gap: 18, marginTop: 14 }}>
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)' }}>Available</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{fmtKpi(totalBalance)}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                    <span style={{ display: 'inline-block', filter: balancesHidden ? 'blur(6px)' : 'blur(0px)', userSelect: balancesHidden ? 'none' : 'auto', transition: 'filter .25s ease' }}>
+                      {fmtKpi(totalBalance)}
+                    </span>
+                  </div>
                 </div>
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)' }}>Lent Out</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{fmtKpi(totalLentOut)}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                    <span style={{ display: 'inline-block', filter: balancesHidden ? 'blur(6px)' : 'blur(0px)', userSelect: balancesHidden ? 'none' : 'auto', transition: 'filter .25s ease' }}>
+                      {fmtKpi(totalLentOut)}
+                    </span>
+                  </div>
                 </div>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8, marginTop: 16 }}>
