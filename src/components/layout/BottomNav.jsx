@@ -18,17 +18,22 @@ export function BottomNav() {
             key={to}
             to={to}
             end={to === '/'}
-            className="flex-1 flex flex-col items-center justify-center gap-[4px]"
+            className="flex-1 flex flex-col items-center justify-center gap-[6px]"
           >
             {({ isActive }) => (
               <>
                 <Icon
-                  size={22}
+                  size={23}
                   strokeWidth={isActive ? 2.25 : 1.75}
-                  style={{ color: isActive ? 'var(--accent)' : 'var(--text-3)', transition: 'color 0.2s' }}
+                  style={{
+                    color: isActive ? 'var(--accent)' : 'var(--text-3)',
+                    fill: isActive ? 'var(--accent)' : 'none',
+                    fillOpacity: isActive ? 0.16 : 0,
+                    transition: 'color 0.2s, fill-opacity 0.2s',
+                  }}
                 />
                 <span style={{
-                  fontSize: 10, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.01em',
+                  fontSize: 10.5, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.01em',
                   color: isActive ? 'var(--accent)' : 'var(--text-3)',
                   transition: 'color 0.2s',
                 }}>

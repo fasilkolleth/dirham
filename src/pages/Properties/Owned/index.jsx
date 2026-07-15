@@ -463,8 +463,8 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
                       const connBg = cl ? (nextCl ? 'var(--success)' : 'linear-gradient(90deg, var(--success), var(--accent))') : 'var(--accent-light)'
                       return (
                         <Fragment key={c.id}>
-                          <button onClick={() => setSelectedChequeId(c.id)} style={{ width: 40, height: 40, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', border: cl ? '2px solid var(--success)' : bo ? '2px solid var(--danger)' : 'none', fontFamily: 'inherit', fontWeight: 800, fontSize: 13, background: cl ? 'var(--success-bg)' : bo ? 'var(--danger-bg)' : isActive ? 'var(--brand-gradient)' : 'var(--accent-light)', color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'var(--accent)', boxShadow: isActive && !cl && !bo ? 'var(--brand-glow)' : 'none', transform: isActive ? 'scale(1.08)' : 'scale(1)', transition: 'all .25s cubic-bezier(0.34,1.56,0.64,1)' }}>
-                            {cl ? <Check size={17} strokeWidth={2.5} /> : (c.chequeNumber || idx + 1)}
+                          <button onClick={() => setSelectedChequeId(c.id)} style={{ width: 24, height: 24, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', border: cl ? '2px solid var(--success)' : bo ? '2px solid var(--danger)' : isActive ? 'none' : '1.5px solid var(--border)', fontFamily: 'inherit', fontWeight: 800, fontSize: 10, background: cl ? 'var(--success-bg)' : bo ? 'var(--danger-bg)' : isActive ? 'var(--brand-gradient)' : 'var(--surface)', color: cl ? 'var(--success)' : bo ? 'var(--danger)' : isActive ? '#fff' : 'var(--text-3)', boxShadow: isActive && !cl && !bo ? 'var(--brand-glow)' : 'none', transform: isActive ? 'scale(1.08)' : 'scale(1)', transition: 'all .25s cubic-bezier(0.34,1.56,0.64,1)' }}>
+                            {cl ? <Check size={12} strokeWidth={2.5} /> : (c.chequeNumber || idx + 1)}
                           </button>
                           {idx < sorted.length - 1 && <div style={{ flex: 1, height: 3, background: connBg, borderRadius: 999, margin: '0 3px', transition: 'background .4s' }} />}
                         </Fragment>
@@ -474,7 +474,7 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
                   <div style={{ padding: '4px 22px 16px', display: 'flex', alignItems: 'flex-start' }}>
                     {sorted.map((c, idx) => (
                       <Fragment key={c.id}>
-                        <div style={{ width: 40, textAlign: 'center', flexShrink: 0 }}>
+                        <div style={{ width: 24, textAlign: 'center', flexShrink: 0 }}>
                           <p style={{ margin: 0, fontSize: 9.5, fontWeight: 700, color: c.id === activeId ? 'var(--accent)' : 'var(--text-3)', lineHeight: 1.3, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                             {c.dueDate ? new Date(c.dueDate).toLocaleDateString('en', { month: 'short' }) : '—'}
                           </p>
