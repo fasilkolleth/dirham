@@ -253,7 +253,7 @@ export default function DashboardPage() {
         {/* ══════════════════════════════════════════════════════════════════
             MOBILE HEADER — greeting + avatar + controls
         ══════════════════════════════════════════════════════════════════ */}
-        <div className="md:hidden px-5 pb-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)' }}>
+        <div className="md:hidden px-5 pb-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)' }}>
           {/* Row 1: greeting left, search + avatar right */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div>
