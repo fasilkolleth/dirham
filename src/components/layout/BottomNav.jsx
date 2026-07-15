@@ -11,7 +11,11 @@ const tabs = [
 
 export function BottomNav() {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[var(--bg)]">
+    <nav
+      className="fixed bottom-0 left-0 right-0 z-40 pb-safe bg-[var(--surface)]"
+      style={{ borderTop: '1px solid var(--border)', boxShadow: '0 -2px 12px rgba(0,0,0,0.04)' }}
+    >
+
       <div className="flex items-stretch h-[60px]">
         {tabs.map(({ to, icon: Icon, label }) => (
           <NavLink
