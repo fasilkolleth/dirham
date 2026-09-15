@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pencil, Trash2, Wallet, PiggyBank, Plus, X, ArrowLeftRight, Receipt, Users, Coins, CalendarClock, ChevronDown, ChevronUp } from 'lucide-react'
+import { Pencil, Trash2, Wallet, PiggyBank, Plus, X, ArrowLeftRight, Receipt, Users, Coins, CalendarClock, ChevronDown, ChevronUp, Eye, EyeOff } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Modal, ConfirmModal } from '@/components/ui/Modal'
@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { FAB } from '@/components/shared/FAB'
 import { useBankAccounts, useBalanceHistory } from '@/hooks/useBankAccounts'
 import { useTransfers } from '@/hooks/useTransfers'
+import { useBankTransactions, usePendingPostings } from '@/hooks/useBankTransactions'
 import { useApp } from '@/context/AppContext'
 import { BankLogo } from '@/components/shared/BankLogo'
 import { formatCurrency } from '@/utils/currencyFormatter'
@@ -17,7 +18,7 @@ import { formatDate, toDateInput } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
 
-const BLANK = { bankName: '', accountType: 'savings', balance: '' }
+const BLANK = { bankName: '', accountType: 'savings', balance: '', accountNumber: '' }
 const ACCOUNT_TYPES = ['savings', 'current', 'investment', 'salary', 'joint', 'other']
 
 const newId = () =>
@@ -38,7 +39,9 @@ export default function BankBalancesPage() {
 
   const { accounts: allAccounts, isLoading, addMutation, updateMutation, deleteMutation } = useBankAccounts()
   const { transfers: allTransfers, addMutation: addTransferMutation, deleteMutation: deleteTransferMutation } = useTransfers()
-  const { activeCurrency } = useApp()
+  const { transactions: bankTxns } = useBankTransactions()
+  const { sumFor } = usePendingPostings()
+  const { activeCurrency, balancesHidden, toggleBalancesHidden } = useApp()
 
   // Scope everything on this page to the active currency world.
   const accounts = allAccounts.filter(a => normCurrency(a.currency) === activeCurrency)
@@ -46,9 +49,13 @@ export default function BankBalancesPage() {
   const accountIds = new Set(accounts.map(a => a.id))
   const transfers = allTransfers.filter(t => accountIds.has(t.fromAccountId) || accountIds.has(t.toAccountId))
 
+  // Bank SMS that didn't line up with anything the app already knew about —
+  // i.e. spending we never recorded. Everything else is confirmed and silent.
+  const unreviewed = bankTxns.filter(t => !t.matchedHistoryId && (!t.accountId || accountIds.has(t.accountId)))
+
   const openAdd = () => { setForm({ ...BLANK, currency: activeCurrency }); setEditId(null); setShowForm(true) }
   const openEdit = (acc) => {
-    setForm({ bankName: acc.bankName || '', accountType: acc.accountType || 'savings', balance: String(acc.balance || ''), currency: normCurrency(acc.currency) })
+    setForm({ bankName: acc.bankName || '', accountType: acc.accountType || 'savings', balance: String(acc.balance || ''), currency: normCurrency(acc.currency), accountNumber: acc.accountNumber || '' })
     setEditId(acc.id)
     setShowForm(true)
   }
@@ -96,19 +103,32 @@ export default function BankBalancesPage() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm mb-1" style={{ color: 'rgba(255,255,255,0.70)' }}>Total Balance</p>
-                  <p className="text-3xl font-bold text-white">{formatCurrency(totalBalance, activeCurrency)}</p>
+                  <p className="text-3xl font-bold text-white">
+                    <span style={{ display: 'inline-block', filter: balancesHidden ? 'blur(9px)' : 'blur(0px)', userSelect: balancesHidden ? 'none' : 'auto', transition: 'filter .25s ease' }}>
+                      {formatCurrency(totalBalance, activeCurrency)}
+                    </span>
+                  </p>
                   <p className="text-xs mt-1" style={{ color: 'rgba(255,255,255,0.60)' }}>
                     Across {accounts.length} account{accounts.length !== 1 ? 's' : ''}
                   </p>
                 </div>
-                {accounts.length >= 2 && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
-                    onClick={() => setShowTransfer(true)}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3 h-9 rounded-[var(--radius-md)] text-sm font-semibold text-white bg-white/20 hover:bg-white/30 transition-colors backdrop-blur-sm"
+                    onClick={toggleBalancesHidden}
+                    aria-label={balancesHidden ? 'Show balances' : 'Hide balances'}
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full text-white bg-white/20 hover:bg-white/30 transition-colors backdrop-blur-sm"
                   >
-                    <ArrowLeftRight size={15} /> Transfer
+                    {balancesHidden ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
-                )}
+                  {accounts.length >= 2 && (
+                    <button
+                      onClick={() => setShowTransfer(true)}
+                      className="inline-flex items-center gap-1.5 px-3 h-9 rounded-[var(--radius-md)] text-sm font-semibold text-white bg-white/20 hover:bg-white/30 transition-colors backdrop-blur-sm"
+                    >
+                      <ArrowLeftRight size={15} /> Transfer
+                    </button>
+                  )}
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -130,8 +150,33 @@ export default function BankBalancesPage() {
             onAllocate={() => setAllocAccount(acc)}
             onEdit={() => openEdit(acc)}
             onDelete={() => setDeleteId(acc.id)}
+            pendingSum={sumFor(acc.id)}
+            txns={bankTxns.filter(t => t.accountId === acc.id)}
           />
         ))}
+
+        {unreviewed.length > 0 && (
+          <div>
+            <p className="section-label mb-2 px-1">Review · {unreviewed.length}</p>
+            <Card>
+              <CardContent className="py-1 divide-y divide-[var(--border)]">
+                {unreviewed.slice(0, 8).map(t => (
+                  <div key={t.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm text-[var(--text-1)] truncate">{t.description || 'Unlabelled'}</p>
+                      <p className="text-xs text-[var(--text-3)] truncate">
+                        {formatDate(t.date)}{t.accountId ? '' : ' · unknown account'}
+                      </p>
+                    </div>
+                    <span className={cn('text-sm font-semibold tabular-nums shrink-0', t.direction === 'credit' ? 'text-[var(--success)]' : 'text-[var(--text-1)]')}>
+                      {t.direction === 'credit' ? '+' : '\u2212'}{formatCurrency(t.amount, activeCurrency)}
+                    </span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        )}
 
         {transfers.length > 0 && (
           <div>
@@ -180,6 +225,12 @@ export default function BankBalancesPage() {
             </Select>
           </div>
           <Input label={`Current Balance (${form.currency || activeCurrency})`} type="number" value={form.balance} onChange={e => setForm(f => ({ ...f, balance: e.target.value }))} placeholder="0" />
+          <div>
+            <Input label="Full Account Number (optional)" value={form.accountNumber} onChange={e => setForm(f => ({ ...f, accountNumber: e.target.value }))} placeholder="e.g. 1012342919501" />
+            <p className="text-xs text-[var(--text-3)] mt-1.5">
+              Enter it and this account updates itself from bank SMS — balance comes straight from the bank, and your linked cheques/budget items get confirmed automatically.
+            </p>
+          </div>
           <div className="flex gap-3">
             <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
             <Button onClick={handleSave} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
@@ -217,13 +268,15 @@ export default function BankBalancesPage() {
 
 // One account: minimal by default (logo, balance, a "Details" toggle). Expanding
 // reveals allocations + recent activity, so cards stay short until you want more.
-function AccountCard({ acc, onAllocate, onEdit, onDelete }) {
+function AccountCard({ acc, onAllocate, onEdit, onDelete, pendingSum = 0, txns = [] }) {
   const [expanded, setExpanded] = useState(false)
+  const { balancesHidden } = useApp()
   const cur = normCurrency(acc.currency)
   const allocations = acc.allocations || []
   const allocated = sumAllocations(allocations)
   const free = (Number(acc.balance) || 0) - allocated
   const overAllocated = free < 0
+  const smsTracked = !!acc.accountNumber
 
   return (
     <Card>
@@ -244,8 +297,20 @@ function AccountCard({ acc, onAllocate, onEdit, onDelete }) {
         </div>
 
         <div className="mt-5">
-          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-3)]">Balance</p>
-          <p className="text-[1.7rem] leading-tight font-bold text-[var(--text-1)] tracking-tight mt-1">{formatCurrency(acc.balance, cur)}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-3)]">
+            {smsTracked ? 'Balance · from bank SMS' : 'Balance'}
+          </p>
+          <p className="text-[1.7rem] leading-tight font-bold text-[var(--text-1)] tracking-tight mt-1">
+            <span style={{ display: 'inline-block', filter: balancesHidden ? 'blur(7px)' : 'blur(0px)', userSelect: balancesHidden ? 'none' : 'auto', transition: 'filter .25s ease' }}>
+              {formatCurrency(acc.balance, cur)}
+            </span>
+          </p>
+          {pendingSum !== 0 && (
+            <p className="text-xs text-[var(--text-2)] mt-1.5">
+              {formatCurrency(pendingSum, cur)} pending · projected{' '}
+              <span className="font-semibold text-[var(--text-1)]">{formatCurrency((Number(acc.balance) || 0) + pendingSum, cur)}</span>
+            </p>
+          )}
         </div>
 
         <div className="mt-4 pt-3 border-t border-[var(--border)] flex items-center justify-between gap-2">
@@ -282,7 +347,25 @@ function AccountCard({ acc, onAllocate, onEdit, onDelete }) {
                 </div>
               </div>
             )}
-            <div className={cn(allocations.length > 0 && 'mt-4 pt-4 border-t border-[var(--border)]')}>
+            {txns.length > 0 && (
+              <div className={cn(allocations.length > 0 && 'mt-4 pt-4 border-t border-[var(--border)]')}>
+                <p className="section-label mb-2">From Bank</p>
+                <div className="space-y-1.5">
+                  {txns.slice(0, 6).map(t => (
+                    <div key={t.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[var(--text-2)] truncate pr-2">
+                        {t.description || 'Unlabelled'}
+                        {t.matchedHistoryId && <span className="text-[var(--success)] ml-1.5">✓</span>}
+                      </span>
+                      <span className={cn('font-medium shrink-0 tabular-nums', t.direction === 'credit' ? 'text-[var(--success)]' : 'text-[var(--text-1)]')}>
+                        {t.direction === 'credit' ? '+' : '\u2212'}{formatCurrency(t.amount, cur)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className={cn((allocations.length > 0 || txns.length > 0) && 'mt-4 pt-4 border-t border-[var(--border)]')}>
               <AccountActivity accountId={acc.id} currency={cur} />
             </div>
           </div>
@@ -370,6 +453,7 @@ function AllocationsModal({ account, onClose, updateMutation }) {
   const allocated = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0)
   const free = balance - allocated
   const overAllocated = free < 0
+  const smsTracked = !!acc.accountNumber
 
   const addRow = () => setRows(r => [...r, { id: newId(), label: '', amount: '' }])
   const removeRow = (id) => setRows(r => r.filter(x => x.id !== id))

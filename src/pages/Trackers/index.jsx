@@ -4,11 +4,13 @@ import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
 import EMIPage from './EMI'
 import BankBalancesPage from './BankBalances'
+import CreditCardsPage from './CreditCards'
 import LendingPage from './Lending'
 import BorrowingPage from './Borrowing'
 
 const TABS = [
   { id: 'bank',      label: 'Bank Accounts' },
+  { id: 'cards',     label: 'Credit Cards'  },
   { id: 'emi',       label: 'EMI Tracker'   },
   { id: 'lending',   label: 'Lending'        },
   { id: 'borrowing', label: 'Borrowing'      },
@@ -57,7 +59,7 @@ export default function TrackersPage() {
         <div style={{ display: 'flex' }}>
           {TABS.map(t => {
             const isActive = tab === t.id
-            const mobileLabel = { bank: 'Bank', emi: 'EMI', lending: 'Lending', borrowing: 'Borrowing' }[t.id]
+            const mobileLabel = { bank: 'Bank', cards: 'Cards', emi: 'EMI', lending: 'Lending', borrowing: 'Borrowing' }[t.id]
             return (
               <button
                 key={t.id}
@@ -114,6 +116,7 @@ export default function TrackersPage() {
       </div>
 
       {tab === 'bank'      && <BankBalancesPage />}
+      {tab === 'cards'     && <CreditCardsPage />}
       {tab === 'emi'       && <EMIPage />}
       {tab === 'lending'   && <LendingPage />}
       {tab === 'borrowing' && <BorrowingPage />}

@@ -43,11 +43,31 @@ export const addBalanceHistory = (data) => addDoc(col('bank_balance_history'), {
 export const getBalanceHistory = (accountId) =>
   getDocs(query(col('bank_balance_history'), where('accountId', '==', accountId)))
 
+// ── Credit Cards ──────────────────────────────────────────────────────────────
+export const addCreditCard = (data) => addDoc(col('credit_cards'), { ...data, createdAt: serverTimestamp() })
+export const updateCreditCard = (id, data) => updateDoc(ref('credit_cards', id), data)
+export const deleteCreditCard = (id) => deleteDoc(ref('credit_cards', id))
+
+export const addCardTransaction = (data) => addDoc(col('credit_card_transactions'), { ...data, createdAt: serverTimestamp() })
+export const deleteCardTransaction = (id) => deleteDoc(ref('credit_card_transactions', id))
+
+// ── Bank transactions (SMS feed) ──────────────────────────────────────────────
+export const deleteBankTransaction = (id) => deleteDoc(ref('bank_transactions', id))
+export const relinkBankTransaction = (id, historyId) =>
+  updateDoc(ref('bank_transactions', id), { matchedHistoryId: historyId, matchConfidence: 'manual' })
+
 // Atomically move money in/out of an account and log it to history.
 // delta > 0 credits (money in), delta < 0 debits (money out). No-op without both args.
 export const adjustAccountBalance = async (accountId, delta, meta = {}) => {
   if (!accountId || !delta) return
-  await updateDoc(ref('bank_accounts', accountId), { balance: increment(delta) })
+  // SMS-tracked accounts (account number on file) take their balance from the
+  // bank's own "Available balance" instead, so we must NOT move it here — that
+  // is what would double-count. The posting is still logged, and shows as
+  // *pending* until an incoming SMS confirms it.
+  const acc = await getDoc(ref('bank_accounts', accountId))
+  if (!acc.data()?.accountNumber) {
+    await updateDoc(ref('bank_accounts', accountId), { balance: increment(delta) })
+  }
   await addBalanceHistory({
     accountId,
     delta,
