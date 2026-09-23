@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pencil, Trash2, CreditCard as CreditCardIcon, Plus, ChevronDown, ChevronUp, ShoppingBag, Wallet } from 'lucide-react'
+import { Pencil, Trash2, CreditCard as CreditCardIcon, Plus, ChevronDown, ChevronUp, ShoppingBag, Wallet, ClipboardPaste, ListFilter } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Modal, ConfirmModal } from '@/components/ui/Modal'
@@ -7,7 +7,10 @@ import { Input, Select } from '@/components/ui/Input'
 import { ProgressBar } from '@/components/ui/ProgressBar'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { FAB } from '@/components/shared/FAB'
+import { BankLogo } from '@/components/shared/BankLogo'
+import { AddFromSmsModal } from '@/components/shared/AddFromSmsModal'
 import { useCreditCards, useCardTransactions } from '@/hooks/useCreditCards'
+import { summarizeCardSpend } from '@/utils/cardSpend'
 import { useApp } from '@/context/AppContext'
 import { formatCurrency } from '@/utils/currencyFormatter'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
@@ -32,9 +35,13 @@ export default function CreditCardsPage() {
   const [deleteId, setDeleteId] = useState(null)
   const [saving, setSaving] = useState(false)
   const [txnCard, setTxnCard] = useState(null)
+  const [editingTxn, setEditingTxn] = useState(null)
+  const [deleteTxnId, setDeleteTxnId] = useState(null)
+  const [showAddFromSms, setShowAddFromSms] = useState(false)
+  const [allTxnsCardId, setAllTxnsCardId] = useState(undefined)
 
   const { cards: allCards, isLoading, addMutation, updateMutation, deleteMutation } = useCreditCards()
-  const { transactions: allTxns, addMutation: addTxnMutation } = useCardTransactions()
+  const { transactions: allTxns, addMutation: addTxnMutation, updateMutation: updateTxnMutation, deleteMutation: deleteTxnMutation } = useCardTransactions()
   const { activeCurrency } = useApp()
 
   // Scope to the active currency world, same as Bank Accounts.
@@ -42,10 +49,7 @@ export default function CreditCardsPage() {
   const cardIds = new Set(cards.map(c => c.id))
   const txns = allTxns.filter(t => cardIds.has(t.cardId))
 
-  const spentThisMonth = txns
-    .filter(t => t.type === 'purchase' && isThisMonth(t.date))
-    .reduce((s, t) => s + (Number(t.amount) || 0), 0)
-  const totalLimit = cards.reduce((s, c) => s + (Number(c.creditLimit) || 0), 0)
+  const { spent: spentThisMonth, limit: totalLimit } = summarizeCardSpend(cards, allTxns)
   const totalAvailable = cards.reduce((s, c) => s + Number(c.availableBalance ?? c.creditLimit ?? 0), 0)
 
   const openAdd = () => { setForm({ ...BLANK_CARD, currency: activeCurrency }); setEditId(null); setShowForm(true) }
@@ -87,6 +91,14 @@ export default function CreditCardsPage() {
     } catch (err) { console.error(err); toast.error('Failed to delete') }
   }
 
+  const handleDeleteTxn = async () => {
+    try {
+      await deleteTxnMutation.mutateAsync(deleteTxnId)
+      setDeleteTxnId(null)
+      toast.success('Transaction deleted')
+    } catch (err) { console.error(err); toast.error('Failed to delete') }
+  }
+
   return (
     <>
       <div className="px-4 md:px-8 pt-4 md:pt-6 pb-28 md:pb-6 space-y-4 animate-fade-in">
@@ -112,6 +124,15 @@ export default function CreditCardsPage() {
           />
         )}
 
+        {cards.length > 0 && (
+          <button
+            onClick={() => setAllTxnsCardId('all')}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[var(--radius-md)] border border-dashed border-[var(--border)] text-sm font-medium text-[var(--accent-text)] hover:bg-[var(--surface-2)] transition-colors"
+          >
+            <ListFilter size={14} /> All Transactions
+          </button>
+        )}
+
         {cards.map(c => (
           <CardRow
             key={c.id}
@@ -120,8 +141,20 @@ export default function CreditCardsPage() {
             onEdit={() => openEdit(c)}
             onDelete={() => setDeleteId(c.id)}
             onAddTxn={() => setTxnCard(c)}
+            onEditTxn={setEditingTxn}
+            onDeleteTxn={setDeleteTxnId}
+            onViewAll={() => setAllTxnsCardId(c.id)}
           />
         ))}
+
+        {cards.length > 0 && (
+          <button
+            onClick={() => setShowAddFromSms(true)}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[var(--radius-md)] border border-dashed border-[var(--border)] text-sm font-medium text-[var(--accent-text)] hover:bg-[var(--surface-2)] transition-colors"
+          >
+            <ClipboardPaste size={14} /> Add from SMS
+          </button>
+        )}
       </div>
 
       <FAB onClick={openAdd} label="Add card" />
@@ -150,14 +183,36 @@ export default function CreditCardsPage() {
         </div>
       </Modal>
 
-      <TxnModal card={txnCard} onClose={() => setTxnCard(null)} addMutation={addTxnMutation} updateCardMutation={updateMutation} />
+      <TxnModal
+        card={txnCard || cards.find(c => c.id === editingTxn?.cardId)}
+        editTxn={editingTxn}
+        onClose={() => { setTxnCard(null); setEditingTxn(null) }}
+        addMutation={addTxnMutation}
+        updateMutation={updateTxnMutation}
+        updateCardMutation={updateMutation}
+      />
 
       <ConfirmModal open={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={handleDelete} title="Remove Card?" description="This will delete the card and its transaction history." loading={deleteMutation.isPending} />
+
+      <ConfirmModal open={!!deleteTxnId} onClose={() => setDeleteTxnId(null)} onConfirm={handleDeleteTxn} title="Delete transaction?" description="This won't adjust the card's available balance." loading={deleteTxnMutation.isPending} />
+
+      <AddFromSmsModal open={showAddFromSms} onClose={() => setShowAddFromSms(false)} />
+
+      <AllTransactionsModal
+        open={allTxnsCardId !== undefined}
+        initialCardId={allTxnsCardId}
+        onClose={() => setAllTxnsCardId(undefined)}
+        cards={cards}
+        transactions={txns}
+        cur={activeCurrency}
+        onEditTxn={(t) => { setEditingTxn(t); setAllTxnsCardId(undefined) }}
+        onDeleteTxn={setDeleteTxnId}
+      />
     </>
   )
 }
 
-function CardRow({ card, transactions, onEdit, onDelete, onAddTxn }) {
+function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, onDeleteTxn, onViewAll }) {
   const [expanded, setExpanded] = useState(false)
   const cur = normCurrency(card.currency)
   const limit = Number(card.creditLimit) || 0
@@ -173,9 +228,7 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn }) {
       <CardContent className="pt-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 bg-[var(--surface-2)] text-[var(--accent-text)]">
-              <CreditCardIcon size={18} />
-            </div>
+            <BankLogo name={card.cardName} size={44} />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[var(--text-1)] truncate">{card.cardName}</p>
               <p className="text-xs text-[var(--text-2)]">•••• {card.last4}</p>
@@ -201,7 +254,7 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn }) {
 
         <div className="mt-3">
           <ProgressBar value={used} max={limit} kind="expense" />
-          <p className="text-xs text-[var(--text-2)] mt-1.5">{formatCurrency(used, cur)} used of {formatCurrency(limit, cur)} limit</p>
+          <p className="text-xs text-[var(--text-2)] mt-4">{formatCurrency(used, cur)} used of {formatCurrency(limit, cur)} limit</p>
         </div>
 
         <div className="mt-4 pt-3 border-t border-[var(--border)]">
@@ -214,25 +267,13 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn }) {
           <div className="mt-3 space-y-3">
             {sorted.length === 0 && <p className="text-xs text-[var(--text-3)]">No transactions yet.</p>}
             {sorted.slice(0, 15).map(t => (
-              <div key={t.id} className="flex items-center gap-2.5">
-                <div className={cn(
-                  'w-7 h-7 rounded-full flex items-center justify-center shrink-0',
-                  t.type === 'payment' ? 'bg-[var(--success-bg)] text-[var(--success)]' : 'bg-[var(--danger-bg)] text-[var(--danger)]'
-                )}>
-                  {t.type === 'payment' ? <Wallet size={13} /> : <ShoppingBag size={13} />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-[var(--text-1)] truncate">{t.merchant || (t.type === 'payment' ? 'Payment' : 'Purchase')}</p>
-                  <p className="text-[11px] text-[var(--text-3)]">
-                    {formatDate(t.date)}
-                    {t.originalCurrency && t.originalCurrency !== cur && ` · ${t.originalCurrency} ${Number(t.originalAmount).toFixed(2)}`}
-                  </p>
-                </div>
-                <span className={cn('text-xs font-semibold tabular-nums shrink-0', t.type === 'payment' ? 'text-[var(--success)]' : 'text-[var(--danger)]')}>
-                  {t.type === 'payment' ? '+' : '−'}{formatCurrency(Math.abs(Number(t.amount) || 0), cur)}
-                </span>
-              </div>
+              <TransactionRow key={t.id} t={t} cur={cur} onEdit={onEditTxn} onDelete={onDeleteTxn} />
             ))}
+            {sorted.length > 15 && (
+              <button onClick={onViewAll} className="text-xs font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity">
+                View all {sorted.length} transactions →
+              </button>
+            )}
           </div>
         )}
       </CardContent>
@@ -240,18 +281,114 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn }) {
   )
 }
 
+function TransactionRow({ t, cur, onEdit, onDelete, cardName }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <div className={cn(
+        'w-7 h-7 rounded-full flex items-center justify-center shrink-0',
+        t.type === 'payment' ? 'bg-[var(--success-bg)] text-[var(--success)]' : 'bg-[var(--danger-bg)] text-[var(--danger)]'
+      )}>
+        {t.type === 'payment' ? <Wallet size={13} /> : <ShoppingBag size={13} />}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-medium text-[var(--text-1)] truncate">{t.merchant || (t.type === 'payment' ? 'Payment' : 'Purchase')}</p>
+        <p className="text-[11px] text-[var(--text-3)] truncate">
+          {formatDate(t.date)}
+          {cardName && ` · ${cardName}`}
+          {t.originalCurrency && t.originalCurrency !== cur && ` · ${t.originalCurrency} ${Number(t.originalAmount).toFixed(2)}`}
+        </p>
+      </div>
+      <span className={cn('text-xs font-semibold tabular-nums shrink-0', t.type === 'payment' ? 'text-[var(--success)]' : 'text-[var(--danger)]')}>
+        {t.type === 'payment' ? '+' : '−'}{formatCurrency(Math.abs(Number(t.amount) || 0), cur)}
+      </span>
+      <div className="flex items-center gap-1 shrink-0">
+        <button onClick={() => onEdit?.(t)} title="Edit transaction" className="p-1 text-[var(--text-3)] hover:text-[var(--accent-text)] transition-colors"><Pencil size={12} /></button>
+        <button onClick={() => onDelete?.(t.id)} title="Delete transaction" className="p-1 text-[var(--text-3)] hover:text-[var(--danger)] transition-colors"><Trash2 size={12} /></button>
+      </div>
+    </div>
+  )
+}
+
+// Every card's transactions land in one Firestore collection already (see
+// useCardTransactions), so filtering is plain client-side array work — no
+// need for a second query shape or a dedicated page.
+function AllTransactionsModal({ open, initialCardId, onClose, cards, transactions, cur, onEditTxn, onDeleteTxn }) {
+  const [cardId, setCardId] = useState('all')
+  const [type, setType] = useState('all')
+  const [month, setMonth] = useState('')
+  const [search, setSearch] = useState('')
+  const [syncedFor, setSyncedFor] = useState(undefined)
+
+  // Re-seed the card filter whenever this is (re)opened, honoring a "view all
+  // for this card" launch from a CardRow vs. a plain "All Transactions" open.
+  if (open && syncedFor !== initialCardId) {
+    setCardId(initialCardId || 'all')
+    setSyncedFor(initialCardId)
+  }
+  if (!open && syncedFor !== undefined) setSyncedFor(undefined)
+
+  const filtered = transactions
+    .filter(t => cardId === 'all' || t.cardId === cardId)
+    .filter(t => type === 'all' || t.type === type)
+    .filter(t => !month || (t.date || '').startsWith(month))
+    .filter(t => !search.trim() || (t.merchant || '').toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => new Date(b.date) - new Date(a.date))
+
+  const cardName = (id) => cards.find(c => c.id === id)?.cardName || ''
+
+  return (
+    <Modal open={open} onClose={onClose} title="All Transactions">
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <Select label="Card" value={cardId} onChange={e => setCardId(e.target.value)}>
+            <option value="all">All Cards</option>
+            {cards.map(c => <option key={c.id} value={c.id}>{c.cardName}</option>)}
+          </Select>
+          <Select label="Type" value={type} onChange={e => setType(e.target.value)}>
+            <option value="all">All</option>
+            <option value="purchase">Purchases</option>
+            <option value="payment">Payments</option>
+          </Select>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Input label="Month" type="month" value={month} onChange={e => setMonth(e.target.value)} />
+          <Input label="Search merchant" value={search} onChange={e => setSearch(e.target.value)} placeholder="e.g. Lulu" />
+        </div>
+
+        <div className="pt-1 border-t border-[var(--border)]" />
+
+        <div className="max-h-[45vh] overflow-y-auto space-y-3">
+          {filtered.length === 0 && <p className="text-xs text-[var(--text-3)]">No matching transactions.</p>}
+          {filtered.map(t => (
+            <TransactionRow key={t.id} t={t} cur={cur} onEdit={onEditTxn} onDelete={onDeleteTxn} cardName={cardId === 'all' ? cardName(t.cardId) : null} />
+          ))}
+        </div>
+
+        {filtered.length > 0 && (
+          <p className="text-xs text-[var(--text-2)] pt-2 border-t border-[var(--border)]">
+            {filtered.length} transaction{filtered.length !== 1 ? 's' : ''}
+          </p>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 // Manual fallback for the two rarely-used cards that don't have an SMS
 // automation wired up — the FAB webhook does this automatically for the main card.
-function TxnModal({ card, onClose, addMutation, updateCardMutation }) {
+function TxnModal({ card, editTxn, onClose, addMutation, updateMutation, updateCardMutation }) {
   const [form, setForm] = useState(blankTxn())
   const [saving, setSaving] = useState(false)
   const [loadedFor, setLoadedFor] = useState(null)
 
-  if (card && loadedFor !== card.id) {
-    setForm(blankTxn())
-    setLoadedFor(card.id)
+  const key = editTxn?.id || card?.id || null
+  if (key && loadedFor !== key) {
+    setForm(editTxn
+      ? { type: editTxn.type || 'purchase', amount: String(editTxn.amount ?? ''), merchant: editTxn.merchant || '', date: editTxn.date || toDateInput(new Date()), affectsBalance: false }
+      : blankTxn())
+    setLoadedFor(key)
   }
-  if (!card && loadedFor !== null) setLoadedFor(null)
+  if (!key && loadedFor !== null) setLoadedFor(null)
 
   if (!card) return null
   const cur = normCurrency(card.currency)
@@ -261,24 +398,32 @@ function TxnModal({ card, onClose, addMutation, updateCardMutation }) {
     if (amount <= 0) return toast.error('Enter an amount')
     setSaving(true)
     try {
-      await addMutation.mutateAsync({
-        cardId: card.id, last4: card.last4, type: form.type,
-        amount, merchant: form.merchant.trim(), date: form.date,
-      })
-      const limit = Number(card.creditLimit) || 0
-      const available = Number(card.availableBalance ?? limit)
-      if (form.affectsBalance) {
-        const nextAvailable = form.type === 'purchase' ? available - amount : available + amount
-        await updateCardMutation.mutateAsync({ id: card.id, data: { availableBalance: nextAvailable } })
+      if (editTxn) {
+        await updateMutation.mutateAsync({
+          id: editTxn.id,
+          data: { type: form.type, amount, merchant: form.merchant.trim(), date: form.date },
+        })
+        toast.success('Transaction updated')
+      } else {
+        await addMutation.mutateAsync({
+          cardId: card.id, last4: card.last4, type: form.type,
+          amount, merchant: form.merchant.trim(), date: form.date,
+        })
+        const limit = Number(card.creditLimit) || 0
+        const available = Number(card.availableBalance ?? limit)
+        if (form.affectsBalance) {
+          const nextAvailable = form.type === 'purchase' ? available - amount : available + amount
+          await updateCardMutation.mutateAsync({ id: card.id, data: { availableBalance: nextAvailable } })
+        }
+        toast.success('Transaction logged')
       }
-      toast.success('Transaction logged')
       onClose()
-    } catch (err) { console.error(err); toast.error('Failed to log transaction') }
+    } catch (err) { console.error(err); toast.error('Failed to save transaction') }
     finally { setSaving(false) }
   }
 
   return (
-    <Modal open={!!card} onClose={onClose} title={`Log Transaction — ${card.cardName}`}>
+    <Modal open={!!key} onClose={onClose} title={editTxn ? 'Edit Transaction' : `Log Transaction — ${card.cardName}`}>
       <div className="space-y-4">
         <Select label="Type" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
           <option value="purchase">Purchase</option>
@@ -289,20 +434,22 @@ function TxnModal({ card, onClose, addMutation, updateCardMutation }) {
           <Input label="Merchant (optional)" value={form.merchant} onChange={e => setForm(f => ({ ...f, merchant: e.target.value }))} placeholder="e.g. Lulu Hypermarket" />
         )}
         <Input label="Date" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
-        <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={form.affectsBalance}
-            onChange={e => setForm(f => ({ ...f, affectsBalance: e.target.checked }))}
-          />
-          <span>
-            Adjust current available balance
-            <span className="block text-[var(--text-3)] mt-0.5">
-              Uncheck for a backdated entry already reflected in your latest balance (e.g. catching up on past days).
+        {!editTxn && (
+          <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={form.affectsBalance}
+              onChange={e => setForm(f => ({ ...f, affectsBalance: e.target.checked }))}
+            />
+            <span>
+              Adjust current available balance
+              <span className="block text-[var(--text-3)] mt-0.5">
+                Uncheck for a backdated entry already reflected in your latest balance (e.g. catching up on past days).
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+        )}
         <div className="flex gap-3">
           <Button variant="secondary" onClick={onClose} className="flex-1">Cancel</Button>
           <Button onClick={submit} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
