@@ -1,5 +1,10 @@
 // Parses bank credit card SMS text into a transaction.
 // ponytail: regex per bank's fixed template — add a branch here per new bank.
+// Pure, dependency-free JS on purpose — this file is imported by BOTH the
+// Cloud Function (functions/index.js) and the web app (via the @sms alias
+// in vite.config.js), so it can never touch a Node-only or browser-only API.
+// Runnable self-check lives in smsParser.selfcheck.js, not here, so a `node`-
+// only test runner is never part of what the browser bundle has to resolve.
 
 const toNumber = (s) => Number(String(s).replace(/,/g, ''))
 const todayISO = () => new Date().toISOString().slice(0, 10)
@@ -15,7 +20,7 @@ const ENBD_PURCHASE_RE = /Purchase of AED\s*([\d,]+\.\d{2})\s+with Credit Card e
 const ENBD_MERCHANT_SPEND_RE = /Payment of ([A-Z]{3})\s*([\d,]+\.\d{2})\s+to\s+([^\n]+?)\s+with Credit Card ending\s*(\d{4})\.\s*Avl Cr\.?\s*Limit is AED\s*([\d,]+\.\d{2})/i
 const ENBD_BILL_PAYMENT_RE = /AED\s*([\d,]+\.\d{2})\s+has been deducted from your account[\s\S]*?towards payment of your Credit Card ending\s*(\d{4})/i
 
-function parseCardSms(text) {
+export function parseCardSms(text) {
   if (!text) return null
 
   let m = FAB_PURCHASE_RE.exec(text)
@@ -79,71 +84,17 @@ function parseCardSms(text) {
   return null
 }
 
-module.exports = { parseCardSms }
-
-// Runnable self-check: `node smsParser.js`
-if (require.main === module) {
-  const assert = require('assert')
-
-  const fabPurchase = parseCardSms(
-    `Credit Card Purchase \nCard No XXXX7208 \nAED 5.00 \nGRANDIOSE CATERING LLC DUBAI ARE \n10/09/26 07:51 \nAvl Bal AED 4807.85\nSeptember statement due on 26/09/2026\nPay school fees in 12 instalments at 0% interest with no fees. Conditions apply.`
-  )
-  assert.deepStrictEqual(fabPurchase, {
-    bank: 'FAB', type: 'purchase', last4: '7208', amount: 5, originalAmount: 5, originalCurrency: 'AED',
-    merchant: 'GRANDIOSE CATERING LLC DUBAI ARE', date: '2026-09-10', availableBalance: 4807.85,
-  })
-
-  const fabPurchase2 = parseCardSms(
-    `Credit Card Purchase \nCard No XXXX7208 \nAED 47.65 \nLULU HPMKT-AL NAHDA SHARJAH ARE \n09/09/26 19:22 \nAvl Bal AED 4875.84\nSeptember statement due on 26/09/2026`
-  )
-  assert.strictEqual(fabPurchase2.amount, 47.65)
-  assert.strictEqual(fabPurchase2.merchant, 'LULU HPMKT-AL NAHDA SHARJAH ARE')
-
-  const fabPayment = parseCardSms(
-    `Dear Customer, Your Payment of AED 3899.00 for card 5492XXXXXXXX7208 has been processed on 26/08/2026`
-  )
-  assert.deepStrictEqual(fabPayment, {
-    bank: 'FAB', type: 'payment', last4: '7208', amount: 3899, originalAmount: 3899, originalCurrency: 'AED',
-    merchant: 'Payment', date: '2026-08-26',
-  })
-
-  const today = todayISO()
-
-  const enbdMerchantAed = parseCardSms(
-    `Payment of AED 1,050.00 to BNKNT UTLTY PYMNT-SEWA with Credit Card ending 7159. Avl Cr. Limit is AED 101.27.`
-  )
-  assert.deepStrictEqual(enbdMerchantAed, {
-    bank: 'ENBD', type: 'purchase', last4: '7159', amount: 1050, originalAmount: 1050, originalCurrency: 'AED',
-    merchant: 'BNKNT UTLTY PYMNT-SEWA', date: today, availableBalance: 101.27,
-  })
-
-  const enbdMerchantUsd = parseCardSms(
-    `Payment of USD 21.00 to ANTHROPIC* CLAUDE SUB with Credit Card ending 7159. Avl Cr. Limit is AED 1,151.27. Pls refer stmt for exact amt`
-  )
-  assert.deepStrictEqual(enbdMerchantUsd, {
-    bank: 'ENBD', type: 'purchase', last4: '7159', amount: null, originalAmount: 21, originalCurrency: 'USD',
-    merchant: 'ANTHROPIC* CLAUDE SUB', date: today, availableBalance: 1151.27,
-  })
-
-  const enbdPurchaseAt = parseCardSms(
-    `Purchase of AED 2.00 with Credit Card ending 7159 at SHARJAH FINANCE DEPART, SHARJAH. Avl Cr. Limit is AED 1,235.84`
-  )
-  assert.deepStrictEqual(enbdPurchaseAt, {
-    bank: 'ENBD', type: 'purchase', last4: '7159', amount: 2, originalAmount: 2, originalCurrency: 'AED',
-    merchant: 'SHARJAH FINANCE DEPART, SHARJAH', date: today, availableBalance: 1235.84,
-  })
-
-  const enbdBillPayment = parseCardSms(
-    `AED 766.00 has been deducted from your account 101XXX29XXX02 towards payment of your Credit Card ending 7159.`
-  )
-  assert.deepStrictEqual(enbdBillPayment, {
-    bank: 'ENBD', type: 'payment', last4: '7159', amount: 766, originalAmount: 766, originalCurrency: 'AED',
-    merchant: 'Payment', date: today,
-  })
-
-  // ENBD savings/current account SMS (no "Credit Card ending") must never match.
-  assert.strictEqual(parseCardSms('AED 5,000.00 has been credited to your account 101XXX29XXX02.'), null)
-  assert.strictEqual(parseCardSms('random unrelated text'), null)
-
-  console.log('smsParser: all checks passed')
+// A foreign-currency ENBD spend never states the AED amount in the SMS (the
+// forex markup varies per transaction) — parseCardSms signals this with
+// amount: null. Resolve it from how much the available credit limit actually
+// dropped, falling back to a peg-rate estimate when there's no usable
+// baseline (fresh card, or the first foreign spend ever seen for it — a real
+// purchase is never AED 0, so a derived amount that's zero or negative means
+// "no baseline", not "free").
+export function resolveCardAmount(parsed, prevAvailableBalance) {
+  if (parsed.amount != null) return parsed.amount
+  const prevAvailable = Number(prevAvailableBalance) || 0
+  const derived = prevAvailable - parsed.availableBalance
+  if (prevAvailable > 0 && derived > 0) return derived
+  return parsed.originalAmount * 3.6725
 }

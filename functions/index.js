@@ -1,9 +1,9 @@
-const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https')
-const admin = require('firebase-admin')
-const https = require('https')
-const crypto = require('crypto')
-const { parseCardSms } = require('./smsParser')
-const { parseBankSms, maskMatches, findPendingMatch } = require('./bankSmsParser')
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https'
+import admin from 'firebase-admin'
+import https from 'node:https'
+import crypto from 'node:crypto'
+import { parseCardSms, resolveCardAmount } from './smsParser.js'
+import { parseBankSms, maskMatches, findPendingMatch } from './bankSmsParser.js'
 
 admin.initializeApp()
 
@@ -57,7 +57,7 @@ function postToGoogleTokenEndpoint(params) {
 // Exchange the one-time authorization `code` (from the manual OAuth redirect
 // in AuthContext.jsx) for an access token + refresh token. The refresh token
 // is stored server-side — it's never sent to the client.
-exports.exchangeCalendarCode = onCall(async (request) => {
+export const exchangeCalendarCode = onCall(async (request) => {
   const { auth, data } = request
   console.log('exchangeCalendarCode invoked', {
     hasAuth: !!auth,
@@ -107,7 +107,7 @@ exports.exchangeCalendarCode = onCall(async (request) => {
 
 // Exchange a stored refresh token for a new access token — called by the
 // client when the current access token is about to expire.
-exports.refreshCalendarToken = onCall(async (request) => {
+export const refreshCalendarToken = onCall(async (request) => {
   const { auth } = request
   if (!auth) {
     throw new HttpsError('unauthenticated', 'Must be logged in')
@@ -213,8 +213,46 @@ async function handleBankSms(db, text, parsed) {
 
 // Webhook target for an iOS Shortcuts automation ("When I get a message
 // containing FAB") that forwards the SMS text here. No Firebase Auth (a
+// Pull the SMS text out of a request body in any of the shapes a sender might
+// use: an already-parsed object ({text: "..."}), a raw/text body holding JSON,
+// a urlencoded "text=..." pair, or just the bare message. Falls back to the
+// x-sms-text header for senders that can't be trusted with a body at all.
+// ponytail: tolerant on purpose — this is the one hop we don't control.
+function extractSmsText(req) {
+  const header = req.get('x-sms-text')
+  if (header?.trim()) return header.trim()
+
+  const body = req.body
+  if (body && typeof body === 'object' && !Buffer.isBuffer(body) && typeof body.text === 'string') {
+    if (body.text.trim()) return body.text.trim()
+  }
+
+  const raw = Buffer.isBuffer(body) ? body.toString('utf8')
+    : typeof body === 'string' ? body
+    : req.rawBody?.toString('utf8') || ''
+  const s = raw.trim()
+  if (!s) return null
+
+  if (s.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(s)
+      if (typeof parsed?.text === 'string' && parsed.text.trim()) return parsed.text.trim()
+    } catch { /* not JSON after all — fall through to the other shapes */ }
+  }
+
+  if (/^text=/.test(s)) {
+    try {
+      return decodeURIComponent(s.slice(5).replace(/\+/g, ' ')).trim() || null
+    } catch {
+      return s.slice(5).replace(/\+/g, ' ').trim() || null
+    }
+  }
+
+  return s
+}
+
 // Shortcut can't sign in), so a shared secret header stands in for it.
-exports.cardSmsWebhook = onRequest(async (req, res) => {
+export const cardSmsWebhook = onRequest(async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).send('Method not allowed')
     return
@@ -224,9 +262,22 @@ exports.cardSmsWebhook = onRequest(async (req, res) => {
     return
   }
 
-  const text = req.body?.text
+  // Accept the SMS in whatever shape the sender managed to produce. iOS
+  // Shortcuts has proven unreliable here: its JSON body mis-escapes multi-line
+  // messages, and the request then dies in the platform's body parser BEFORE
+  // this function runs (a 400 we can't see or log). So the Shortcut sends
+  // Content-Type: text/plain, which the parser hands over verbatim without
+  // ever failing, and we unwrap it ourselves.
+  console.log('cardSmsWebhook received', {
+    contentType: req.get('content-type') || null,
+    bodyType: Buffer.isBuffer(req.body) ? 'buffer' : typeof req.body,
+    length: req.rawBody?.length ?? null,
+    preview: req.rawBody?.toString('utf8').slice(0, 300) ?? null,
+  })
+
+  const text = extractSmsText(req)
   if (!text) {
-    res.status(400).send('Missing "text" in body')
+    res.status(400).send('Missing SMS text in body')
     return
   }
 
@@ -240,7 +291,17 @@ exports.cardSmsWebhook = onRequest(async (req, res) => {
   const bankResult = bank ? await handleBankSms(db, text, bank) : null
 
   if (!parsed) {
-    if (!bank) console.log('cardSmsWebhook: unrecognized message format')
+    if (!bank) {
+      // Neither parser understood this one — don't let it just vanish into a
+      // log line nobody reads. Save it so the app can flag it and offer a
+      // manual fallback instead of a silently-missing transaction.
+      console.log('cardSmsWebhook: unrecognized message format')
+      await db.collection('unrecognized_sms').add({
+        rawText: text,
+        resolved: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      })
+    }
     res.status(200).json(bank ? { ok: true, bank: bankResult } : { ok: false, reason: 'unrecognized format' })
     return
   }
@@ -248,20 +309,7 @@ exports.cardSmsWebhook = onRequest(async (req, res) => {
   const cardsSnap = await db.collection('credit_cards').where('last4', '==', parsed.last4).limit(1).get()
   const cardDoc = cardsSnap.docs[0]
 
-  let amount = parsed.amount
-  if (amount == null) {
-    // Foreign-currency ENBD spend: the SMS never states the AED amount (the
-    // bank's forex markup varies per transaction), so derive the exact figure
-    // from how much the available credit limit actually dropped.
-    if (cardDoc) {
-      const prevAvailable = Number(cardDoc.data().availableBalance) || 0
-      amount = Math.max(prevAvailable - parsed.availableBalance, 0)
-    } else {
-      // ponytail: no card on file to diff against yet — rough peg-rate estimate;
-      // re-add the card and this transaction resolves accurately on the next one.
-      amount = parsed.originalAmount * 3.6725
-    }
-  }
+  const amount = resolveCardAmount(parsed, cardDoc?.data().availableBalance)
 
   await db.collection('credit_card_transactions').add({
     cardId: cardDoc?.id || null,

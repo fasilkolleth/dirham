@@ -30,6 +30,14 @@ export const DEFAULT_SETTINGS = {
 export function AppProvider({ children }) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light')
+  // Privacy mode — blurs sensitive balance figures wherever they're shown. Persisted
+  // per device so it survives reloads/app reopens.
+  const [balancesHidden, setBalancesHidden] = useState(() => localStorage.getItem('balancesHidden') === 'true')
+  const toggleBalancesHidden = () => setBalancesHidden(v => {
+    const next = !v
+    localStorage.setItem('balancesHidden', String(next))
+    return next
+  })
   // Active currency = which money "world" the app is scoped to. Persisted per
   // device; the whole app filters/formats to this until changed.
   const [activeCurrency, setActiveCurrencyState] = useState(() => normCurrency(localStorage.getItem('activeCurrency')))
@@ -88,6 +96,7 @@ export function AppProvider({ children }) {
     <AppContext.Provider value={{
       settings, setSettings, theme, toggleTheme, activeCurrency, setActiveCurrency, loadSettings,
       searchOpen, setSearchOpen, chatState, openChat, closeChat,
+      balancesHidden, toggleBalancesHidden,
     }}>
       {children}
     </AppContext.Provider>

@@ -2,7 +2,7 @@
   "name": "Nest",
   "short_name": "Nest",
   "description": "Personal Finance Manager — track budget, EMIs, properties, and more",
-  "theme_color": "#0062FF",
+  "theme_color": "#4A4EDB",
   "background_color": "#FFFFFF",
   "display": "standalone",
   "orientation": "portrait",

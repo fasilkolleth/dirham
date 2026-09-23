@@ -4,6 +4,8 @@ import {
   serverTimestamp, increment
 } from 'firebase/firestore'
 import { db } from './firebase'
+import { maskMatches, findPendingMatch } from '@sms/bankSmsParser.js'
+import { resolveCardAmount } from '@sms/smsParser.js'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const col = (path) => collection(db, path)
@@ -49,12 +51,158 @@ export const updateCreditCard = (id, data) => updateDoc(ref('credit_cards', id),
 export const deleteCreditCard = (id) => deleteDoc(ref('credit_cards', id))
 
 export const addCardTransaction = (data) => addDoc(col('credit_card_transactions'), { ...data, createdAt: serverTimestamp() })
+export const updateCardTransaction = (id, data) => updateDoc(ref('credit_card_transactions', id), data)
 export const deleteCardTransaction = (id) => deleteDoc(ref('credit_card_transactions', id))
 
 // ── Bank transactions (SMS feed) ──────────────────────────────────────────────
 export const deleteBankTransaction = (id) => deleteDoc(ref('bank_transactions', id))
+export const updateBankTransaction = (id, data) => updateDoc(ref('bank_transactions', id), data)
 export const relinkBankTransaction = (id, historyId) =>
   updateDoc(ref('bank_transactions', id), { matchedHistoryId: historyId, matchConfidence: 'manual' })
+export const dismissBankTransaction = (id) => updateDoc(ref('bank_transactions', id), { dismissed: true })
+
+// ── Unrecognized SMS (safety net for messages neither parser understood) ─────
+export const listUnrecognizedSms = () => getDocs(query(col('unrecognized_sms'), orderBy('createdAt', 'desc')))
+export const resolveUnrecognizedSms = (id) => updateDoc(ref('unrecognized_sms', id), { resolved: true })
+
+// Finds the unconfirmed posting (cheque, budget item, lending repayment, ...)
+// this bank transaction is the proof of, and marks it confirmed — same check
+// the webhook runs, so a manually-recorded transaction doesn't leave a
+// phantom "pending" entry behind it forever.
+const confirmPendingPosting = async (accountId, matchInput) => {
+  const histSnap = await getDocs(query(col('bank_balance_history'), where('accountId', '==', accountId)))
+  const rows = histSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+  const match = findPendingMatch(rows, matchInput)
+  if (match) {
+    await updateDoc(ref('bank_balance_history', match.row.id), { confirmedAt: serverTimestamp(), confirmedBySmsId: null })
+  }
+  return match
+}
+
+// ── Paste-an-SMS ingestion (mirrors the cardSmsWebhook Cloud Function, using
+// the client SDK) — for messages days-old that never hit the live webhook, or
+// resending one that did. Same shared parsers, same resolution rules, so the
+// result is identical to what the automation would have produced.
+//
+// Adds a credit card transaction and applies its balance effect — the
+// composite the "Add from SMS" flow calls once the user confirms a preview.
+// Every field is explicit (not re-derived from a parsed SMS) so an edit the
+// user made to the preview — a corrected date, a manually-picked card because
+// auto-detection missed — is exactly what gets written.
+export const addCardTransactionFromSms = async ({ cardId, last4, bank, type, amount, originalAmount, originalCurrency, merchant, date, availableBalance, rawText }) => {
+  await addCardTransaction({
+    cardId: cardId || null, last4, bank, type, amount,
+    originalAmount, originalCurrency, merchant, date, rawText: rawText || '',
+  })
+  if (cardId) {
+    if (availableBalance != null) await updateCreditCard(cardId, { availableBalance })
+    else if (type === 'payment') await updateCreditCard(cardId, { availableBalance: increment(amount) })
+  }
+  return { matched: !!cardId }
+}
+
+// Same idea for a bank transaction — used directly by the "Add from SMS"
+// flow, and by recordManualBankTransaction below (the unrecognized-SMS
+// fallback), so both paths get pending-match confirmation for free.
+export const addBankTransactionFromSms = async ({ accountId, mask, direction, amount, description, chequeNumber, date, balanceAfter, rawText }) => {
+  const match = accountId ? await confirmPendingPosting(accountId, { direction, amount, date }) : null
+  await addDoc(col('bank_transactions'), {
+    accountId: accountId || null,
+    mask: mask || null,
+    direction, amount,
+    description: description || '',
+    chequeNumber: chequeNumber || null,
+    date,
+    balanceAfter: balanceAfter ?? null,
+    matchedHistoryId: match?.row.id || null,
+    matchConfidence: match?.confidence || null,
+    rawText: rawText || '',
+    createdAt: serverTimestamp(),
+  })
+  if (accountId) {
+    if (balanceAfter != null) {
+      await updateDoc(ref('bank_accounts', accountId), { balance: balanceAfter, balanceSyncedAt: date })
+    } else {
+      await updateDoc(ref('bank_accounts', accountId), { balance: increment(direction === 'credit' ? amount : -amount) })
+    }
+  }
+  return { matched: !!accountId, confirmed: !!match }
+}
+
+// Manual fallback for a bank SMS the parser couldn't read at all — same write
+// as addBankTransactionFromSms, plus marking the unrecognized_sms row resolved.
+export const recordManualBankTransaction = async (smsId, accountId, data) => {
+  await addBankTransactionFromSms({ accountId, mask: null, ...data })
+  if (smsId) await updateDoc(ref('unrecognized_sms', smsId), { resolved: true })
+}
+
+// Retroactively record a bank-confirmed repayment against an existing loan —
+// no accountId on the repayment, so no posting happens (same "label only"
+// principle as addBudgetItemFromTransaction below): the balance already
+// reflects it, since it came from the bank in the first place.
+export const linkTransactionToLoan = async (txn, kind, loanId) => {
+  const isLending = kind === 'lending'
+  const add = isLending ? addRepayment : addBorrowRepayment
+  const list = isLending ? listRepayments : listBorrowRepayments
+  const update = isLending ? updateLending : updateBorrowing
+  const loanSnap = await getDoc(ref(isLending ? 'lending' : 'borrowing', loanId))
+  const personName = isLending ? loanSnap.data()?.borrowerName : loanSnap.data()?.lenderName
+
+  await add(loanId, { amount: txn.amount, date: txn.date, note: 'From bank SMS', accountId: '' })
+  const snap = await list(loanId)
+  const totalRepaid = snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0)
+  await update(loanId, { totalRepaid })
+
+  // Label the bank row with what it actually was, not just mark it handled —
+  // "Unlabelled" forever would make this Review action pointless in hindsight.
+  await updateDoc(ref('bank_transactions', txn.id), {
+    dismissed: true,
+    description: `Repayment ${isLending ? 'from' : 'to'} ${personName || 'someone'}`,
+  })
+}
+
+// A bank SMS transaction that IS a brand-new loan, not a repayment on an
+// existing one — e.g. a debit where you handed cash to a friend (a new
+// Lending), or a credit where someone lent money to you (a new Borrowing).
+// No accountId on the new record (same "label only" principle as above): the
+// balance already reflects it, since it came from the bank in the first place.
+export const createLoanFromTransaction = async (txn, kind, personName, currency) => {
+  const isLending = kind === 'lending'
+  const name = personName.trim()
+  const docRef = await (isLending
+    ? addLending({ borrowerName: name, amountLent: txn.amount, dateLent: txn.date, accountId: '', currency })
+    : addBorrowing({ lenderName: name, amountBorrowed: txn.amount, dateBorrowed: txn.date, accountId: '', currency }))
+  await updateDoc(ref('bank_transactions', txn.id), {
+    dismissed: true,
+    description: `${isLending ? 'Lent to' : 'Borrowed from'} ${name}`,
+  })
+  return docRef
+}
+
+// Labels a bank transaction as the disbursement of a loan you ALREADY
+// created in the app by hand (e.g. added the Lending record first, and the
+// matching bank transaction showed up separately). No repayment, no new loan
+// doc — amountLent/amountBorrowed was already set when the record was
+// created; this only stops the transaction looking "Unlabelled".
+export const confirmLoanDisbursement = async (txn, kind, loanId) => {
+  const isLending = kind === 'lending'
+  const loanSnap = await getDoc(ref(isLending ? 'lending' : 'borrowing', loanId))
+  const personName = isLending ? loanSnap.data()?.borrowerName : loanSnap.data()?.lenderName
+  await updateDoc(ref('bank_transactions', txn.id), {
+    dismissed: true,
+    description: `${isLending ? 'Lent to' : 'Borrowed from'} ${personName || 'someone'}`,
+  })
+}
+
+// Add an unreviewed bank SMS to the current month's budget as an actual, without
+// re-posting to the account — the balance already reflects it (it came from the
+// bank), so this is purely a label. monthKey/currency pick the same doc useBudget
+// would; item.postedAmount = item.actual marks it pre-reconciled.
+export const addBudgetItemFromTransaction = async (docId, item) => {
+  const snap = await getDoc(doc(db, 'budgets', docId))
+  const items = snap.exists() ? (snap.data().items || []) : []
+  await setDoc(doc(db, 'budgets', docId), { items: [...items, item] }, { merge: true })
+}
 
 // Atomically move money in/out of an account and log it to history.
 // delta > 0 credits (money in), delta < 0 debits (money out). No-op without both args.

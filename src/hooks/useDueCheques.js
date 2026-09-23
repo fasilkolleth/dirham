@@ -9,12 +9,12 @@ import { normCurrency } from '@/utils/currencies'
 import { reconcileChequePosting } from '@/utils/chequePosting'
 import { daysUntil } from '@/utils/dateHelpers'
 
-export function useDueCheques() {
+// Every cheque across every owned & rented property, in one collectionGroup
+// listener. Shared by useDueCheques below and by useGlobalSearch — both need
+// the same raw rows, just filtered/enriched differently.
+export function useAllCheques() {
   const [all, setAll] = useState([])
   const [isLoading, setIsLoading] = useState(true)
-  const { activeCurrency } = useApp()
-  const { properties: owned } = useOwnedProperties()
-  const { properties: rented } = useRentedProperties()
 
   useEffect(() => {
     const q = query(collectionGroup(db, 'cheques'))
@@ -28,6 +28,15 @@ export function useDueCheques() {
     }, err => { console.error('cheques collectionGroup listener:', err); setIsLoading(false) })
     return unsub
   }, [])
+
+  return { cheques: all, isLoading }
+}
+
+export function useDueCheques() {
+  const { activeCurrency } = useApp()
+  const { properties: owned } = useOwnedProperties()
+  const { properties: rented } = useRentedProperties()
+  const { cheques: all, isLoading } = useAllCheques()
 
   const propFor = (c) => (c.incoming ? owned : rented).find(x => x.id === c.propId)
   const nameFor = (p) => {

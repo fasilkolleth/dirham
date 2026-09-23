@@ -8,17 +8,15 @@ export function LogoMark({ size = 36, className }) {
     <svg width={size} height={size} viewBox="0 0 512 512" className={className} role="img" aria-label="App logo">
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#0062FF" />
-          <stop offset="1" stopColor="#7C3AED" />
+          <stop offset="0" stopColor="#7B7FFF" />
+          <stop offset="1" stopColor="#4A4EDB" />
         </linearGradient>
       </defs>
       <rect width="512" height="512" rx="112" fill={`url(#${id})`} />
-      {/* UAE Dirham symbol — a "D" with two horizontal strokes */}
-      <g fill="none" stroke="#fff" strokeWidth="42" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M214,150 L214,362" />
-        <path d="M214,150 C 366,150 366,362 214,362" />
-        <line x1="150" y1="216" x2="246" y2="216" />
-        <line x1="150" y1="296" x2="246" y2="296" />
+      {/* Nest mark — a simple house/roof glyph, square bounding box, equal margins */}
+      <g fill="none" stroke="#fff" strokeWidth="44" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M96,416 V256 L256,96 L416,256 V416" />
+        <path d="M201,416 V280 H311 V416" />
       </g>
     </svg>
   )

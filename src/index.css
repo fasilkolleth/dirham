@@ -9,7 +9,18 @@
   --surface:    #FFFFFF;
   --surface-2:  #F0F1F4;
   --surface-3:  #F1F2F5;
-  --sidebar-bg: #F4F5F6;
+
+  /* Sidebar — permanently dark chrome, independent of light/dark theme
+     (not redefined in .dark below, so it never flips with the toggle). */
+  --sidebar-bg:            #0B0B0F;
+  --sidebar-border:        rgba(255,255,255,0.08);
+  --sidebar-text-1:        #F5F5F7;
+  --sidebar-text-2:        rgba(245,245,247,0.55);
+  --sidebar-text-3:        rgba(245,245,247,0.4);
+  --sidebar-surface:       rgba(255,255,255,0.05);
+  --sidebar-surface-hover: rgba(255,255,255,0.08);
+  --sidebar-active-bg:     rgba(123,127,255,0.14);
+  --sidebar-active-icon:   #9598FF;
 
   /* Borders */
   --border:        #E2E8F0;
@@ -81,7 +92,6 @@
   --surface:    #17181C;
   --surface-2:  #24262C;
   --surface-3:  #24262C;
-  --sidebar-bg: #0F1013;
 
   --border:        #2A2D34;
   --border-strong: #3A3D46;

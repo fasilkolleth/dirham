@@ -20,6 +20,8 @@ import { updateLending } from '@/services/firestore'
 import { formatCurrency, formatCurrencySmart } from '@/utils/currencyFormatter'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
 import { formatDate, toDateInput } from '@/utils/dateHelpers'
+import { isBackdatedSmsRisk } from '@/utils/smsRisk'
+import { AccountPicker } from '@/components/shared/AccountPicker'
 import toast from 'react-hot-toast'
 
 const BLANK = {
@@ -782,11 +784,8 @@ function LendingFormModal({ open, onClose, editId, form, setForm, onSave, saving
           {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
         </Select>
         {accounts.length > 0 && (
-          <Select label="Paid from account (optional)" hint="Only if you actually paid cash out now. Leave blank for money simply owed to you."
-            value={form.accountId} onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}>
-            <option value="">— No outflow / just owed to me —</option>
-            {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-          </Select>
+          <AccountPicker label="Paid from account (optional)" hint="Only if you actually paid cash out now. Leave blank for money simply owed to you."
+            accounts={accounts} value={form.accountId} onChange={v => setForm(f => ({ ...f, accountId: v }))} noneLabel="None" />
         )}
         <Input label="Reason" value={form.reason} onChange={e => setForm(f => ({ ...f, reason: e.target.value }))} placeholder="e.g. Apartment registration, trip expenses" />
         <div className="grid grid-cols-2 gap-3">
@@ -985,10 +984,14 @@ function RepayModal({ lendingId, accounts = [], currency, defaultAccountId, form
         <Input label={`Amount (${currency})`} type="number" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} />
         <Input label="Date" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
         {accounts.length > 0 && (
-          <Select label="Deposit to account" hint="The money received is added to this account's balance." value={toAccountId} onChange={e => setToAccountId(e.target.value)}>
-            <option value="">— Don't add to a bank —</option>
-            {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-          </Select>
+          <div>
+            <AccountPicker label="Deposit to account" hint="The money received is added to this account's balance." accounts={accounts} value={toAccountId} onChange={setToAccountId} noneLabel="None" />
+            {isBackdatedSmsRisk(form.date, toAccountId, accounts) && (
+              <p className="text-xs text-[var(--warning)] mt-1.5">
+                This already happened — if the bank already texted you about it, leave this blank and use "Link to a loan" from Bank Balances → Review instead.
+              </p>
+            )}
+          </div>
         )}
         <Input label="Notes (optional)" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
         {repayments?.length > 0 && (

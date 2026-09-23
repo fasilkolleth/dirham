@@ -9,7 +9,7 @@ const BRANDS = [
   { match: ['emirates nbd', 'enbd'],            short: 'NBD',  bg: '#0C2D5A', logo: '/banks/enbd.webp' },
   { match: ['dubai islamic', 'dib'],            short: 'DIB',  bg: '#1B7A3D', logo: '/banks/dib.jpg' },
   { match: ['abu dhabi commercial', 'adcb'],    short: 'ADCB', bg: '#B01E2E' },
-  { match: ['first abu dhabi', 'fab'],          short: 'FAB',  bg: '#0C3C7C' },
+  { match: ['first abu dhabi', 'fab'],          short: 'FAB',  bg: '#0C3C7C', logo: '/banks/fab.png' },
   { match: ['abu dhabi islamic', 'adib'],       short: 'ADIB', bg: '#1F2937' },
   { match: ['mashreq'],                         short: 'MQ',   bg: '#D2541A' },
   { match: ['commercial bank of dubai', 'cbd'], short: 'CBD',  bg: '#0E3A53' },

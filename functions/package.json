@@ -9,7 +9,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
     "firebase-admin": "^13.10.0",
     "firebase-functions": "^7.2.5"

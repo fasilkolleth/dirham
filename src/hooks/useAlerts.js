@@ -3,6 +3,7 @@ import { cacheAlerts } from '@/utils/alertCache'
 import { useEMI } from './useEMI'
 import { useOwnedProperties, useRentedProperties, useOwnedCheques, useRentedCheques } from './useProperties'
 import { useLending } from './useLending'
+import { useUnrecognizedSms } from './useBankTransactions'
 import { useApp } from '@/context/AppContext'
 import { normCurrency } from '@/utils/currencies'
 import { getAllAlerts } from '@/utils/alertCalculators'
@@ -41,6 +42,7 @@ export function useAlerts() {
   const { properties: allOwned } = useOwnedProperties()
   const { properties: allRented } = useRentedProperties()
   const { lendings: allLendings } = useLending()
+  const { unresolved: unrecognizedSms } = useUnrecognizedSms()
 
   // Alerts reflect the active currency world only (separate-worlds model).
   const emis = allEmis.filter(e => normCurrency(e.currency) === activeCurrency)
@@ -49,15 +51,27 @@ export function useAlerts() {
   const rentedProperties = allRented.filter(p => normCurrency(p.currency) === activeCurrency)
   const { ownedWithCheques, rentedWithCheques } = usePropertiesWithCheques(ownedProperties, rentedProperties)
 
+  // A bank SMS neither parser could read — no currency to scope it by yet, so
+  // it shows in every currency world until it's resolved.
+  const smsAlerts = useMemo(() => unrecognizedSms.map(s => ({
+    id: `sms-${s.id}`,
+    title: 'Bank message not understood',
+    description: 'Open Bank Balances → Unrecognized Messages to review and record it manually.',
+    severity: 'high',
+  })), [unrecognizedSms])
+
   const alerts = useMemo(() => {
-    return getAllAlerts({
-      emis,
-      ownedProperties: ownedWithCheques,
-      rentedProperties: rentedWithCheques,
-      lending: lendings,
-      settings,
-    })
-  }, [emis, ownedWithCheques, rentedWithCheques, lendings, settings])
+    return [
+      ...smsAlerts,
+      ...getAllAlerts({
+        emis,
+        ownedProperties: ownedWithCheques,
+        rentedProperties: rentedWithCheques,
+        lending: lendings,
+        settings,
+      }),
+    ]
+  }, [smsAlerts, emis, ownedWithCheques, rentedWithCheques, lendings, settings])
 
   useEffect(() => {
     if (alerts.length) cacheAlerts(alerts).catch(() => {})

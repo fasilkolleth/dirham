@@ -22,7 +22,13 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: { '@': path.resolve(__dirname, './src') },
+    alias: {
+      '@': path.resolve(__dirname, './src'),
+      // Shared SMS parsers — physically live in functions/ (Cloud Functions
+      // deploy only packages that folder), but this app is the other reader,
+      // so it imports the exact same file rather than a duplicate copy.
+      '@sms': path.resolve(__dirname, './functions'),
+    },
   },
   build: {
     rollupOptions: {

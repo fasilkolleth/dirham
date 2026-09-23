@@ -17,6 +17,7 @@ import { formatCurrency, formatCurrencySmart } from '@/utils/currencyFormatter'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
 import { formatDate, toDateInput } from '@/utils/dateHelpers'
 import { uploadPropertyFile, deleteFileByUrl } from '@/services/storage'
+import { AccountPicker } from '@/components/shared/AccountPicker'
 import toast from 'react-hot-toast'
 
 const CARD = {
@@ -930,10 +931,8 @@ export default function RentedPropertySection() {
             <option value="bounced">Bounced</option>
           </Select>
           {accounts.length > 0 && (
-            <Select label="Paid from account (when cleared)" hint="Amount is deducted when cleared, reversed if un-cleared or deleted." value={chequeForm.accountId || ''} onChange={e => setChequeForm(f => ({ ...f, accountId: e.target.value }))}>
-              <option value="">— Don't touch any balance —</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-            </Select>
+            <AccountPicker label="Paid from account (when cleared)" hint="Amount is deducted when cleared, reversed if un-cleared or deleted."
+              accounts={accounts} value={chequeForm.accountId || ''} onChange={v => setChequeForm(f => ({ ...f, accountId: v }))} noneLabel="None" />
           )}
           <div className="flex gap-3">
             {editChequeId && <Button variant="destructive" onClick={handleDeleteCheque} className="flex-1">Delete</Button>}

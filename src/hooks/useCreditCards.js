@@ -4,7 +4,7 @@ import { collection, query, orderBy, onSnapshot } from 'firebase/firestore'
 import { db } from '@/services/firebase'
 import {
   addCreditCard, updateCreditCard, deleteCreditCard,
-  addCardTransaction, deleteCardTransaction,
+  addCardTransaction, updateCardTransaction, deleteCardTransaction, addCardTransactionFromSms,
 } from '@/services/firestore'
 
 export function useCreditCards() {
@@ -48,7 +48,10 @@ export function useCardTransactions() {
   }, [])
 
   const addMutation = useMutation({ mutationFn: addCardTransaction })
+  const updateMutation = useMutation({ mutationFn: ({ id, data }) => updateCardTransaction(id, data) })
   const deleteMutation = useMutation({ mutationFn: deleteCardTransaction })
+  const addFromSmsMutation = useMutation({ mutationFn: addCardTransactionFromSms })
 
-  return { transactions, isLoading, addMutation, deleteMutation }
+  return { transactions, isLoading, addMutation, updateMutation, deleteMutation, addFromSmsMutation }
 }
+

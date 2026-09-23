@@ -9,7 +9,7 @@ export function Header({ title, subtitle, back, rightAction, className, hideTitl
   return (
     <header className={cn(
       flat ? 'px-5 md:px-8' : 'page-header sticky top-0 z-30 px-5 md:px-8',
-      'pt-[calc(env(safe-area-inset-top,0px)+8px)] md:pt-[env(safe-area-inset-top,0px)]',
+      'pt-[calc(env(safe-area-inset-top,0px)+15px)] md:pt-[env(safe-area-inset-top,0px)]',
       className
     )}>
       <div className="flex items-center justify-between gap-3 h-14 md:h-[68px]">

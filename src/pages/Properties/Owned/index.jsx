@@ -4,7 +4,7 @@ import { uploadPropertyFile, deleteFileByUrl } from '@/services/storage'
 import {
   Plus, Pencil, Trash2, FileText, Receipt, ChevronDown, ChevronUp,
   UserX, Building2, Users, CalendarDays, Banknote, Phone, Check, CreditCard,
-  ExternalLink, Upload, MapPin, Wrench,
+  ExternalLink, Upload, MapPin, Wrench, RefreshCw,
 } from 'lucide-react'
 import { DocSlot } from '@/components/shared/DocSlot'
 import { Button } from '@/components/ui/Button'
@@ -23,6 +23,7 @@ import { normCurrency, CURRENCIES } from '@/utils/currencies'
 import { formatDate, toDateInput } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
+import { AccountPicker } from '@/components/shared/AccountPicker'
 
 /* ── Design tokens ───────────────────────────────────────────────────────── */
 const CARD = {
@@ -187,6 +188,7 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
   const { history, addMutation: addHistoryMutation } = useTenantHistory(prop.id)
   const { cheques } = useOwnedCheques(prop.id)
   const [showChangeTenant, setShowChangeTenant]   = useState(false)
+  const [showRenewTenant, setShowRenewTenant]     = useState(false)
   const [showChequeForm, setShowChequeForm]       = useState(false)
   const [editChequeId, setEditChequeId]           = useState(null)
   const [chequeForm, setChequeForm]               = useState(BLANK_CHEQUE)
@@ -273,6 +275,54 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
       onEdit(prop)
       toast.success('Tenant data archived — enter new tenant details')
     } catch (err) { console.error(err); toast.error('Failed to archive tenant') }
+  }
+
+  /* Tenant renewal — same tenant, new contract term. Archives the outgoing term's
+     dates/rent/cheques + period-specific docs. ID & Visa stays live since the tenant is unchanged. */
+  const handleRenewTenant = async () => {
+    try {
+      const archivedCheques = cheques.map(c => ({
+        chequeNumber: c.chequeNumber || '',
+        amount: c.amount || 0,
+        dueDate: c.dueDate || '',
+        status: c.status || 'pending',
+        bank: c.bank || '',
+      }))
+
+      const historyRef = await addHistoryMutation.mutateAsync({
+        tenantName: prop.tenantName,
+        tenantContact: prop.tenantContact || '',
+        contractStartDate: prop.contractStartDate || '',
+        contractEndDate: prop.contractEndDate || '',
+        annualRent: prop.annualRent || 0,
+        numberOfCheques: prop.numberOfCheques || 0,
+        contractUrl: prop.tenantContractUrl || '',
+        chequeUrl: prop.tenantChequeUrl || '',
+        archivedCheques,
+        archivedAt: new Date().toISOString(),
+      })
+      const historyId = historyRef.id
+
+      for (const doc of documents) {
+        if (PROPERTY_LEVEL_DOC_TYPES.has(doc.type) || doc.type === 'id_visa') continue
+        await addOwnedHistoryDocument(prop.id, historyId, { name: doc.name, type: doc.type, url: doc.url })
+        await deleteOwnedDocument(prop.id, doc.id)
+      }
+
+      for (const cheque of cheques) {
+        await deleteOwnedChequeRecord(prop.id, cheque.id)
+      }
+
+      // Keep tenant identity — only the contract term resets
+      await updateMutation.mutateAsync({ id: prop.id, data: {
+        contractStartDate: '', contractEndDate: '',
+        annualRent: 0, numberOfCheques: 0, tenantContractUrl: '', tenantChequeUrl: '',
+      }})
+
+      setShowRenewTenant(false)
+      onEdit(prop)
+      toast.success('Previous term archived — enter the new contract details')
+    } catch (err) { console.error(err); toast.error('Failed to renew tenant') }
   }
 
   /* Doc upload for tenant docs */
@@ -425,9 +475,20 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
                 {prop.tenantContact && <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 4 }}><Phone size={10} /> {prop.tenantContact}</p>}
               </>
             ) : <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-3)' }}>No tenant</p>}
-            <button onClick={() => hasTenant ? setShowChangeTenant(true) : onEdit(prop)} style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 0', borderRadius: 8, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%' }}>
-              {hasTenant ? <><UserX size={11} /> Change</> : <><Plus size={11} /> Add Tenant</>}
-            </button>
+            {hasTenant ? (
+              <div style={{ marginTop: 10, display: 'flex', gap: 6 }}>
+                <button onClick={() => setShowRenewTenant(true)} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 0', borderRadius: 8, background: 'var(--surface-2)', border: 'none', color: 'var(--success)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                  <RefreshCw size={11} /> Renew
+                </button>
+                <button onClick={() => setShowChangeTenant(true)} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 0', borderRadius: 8, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                  <UserX size={11} /> Change
+                </button>
+              </div>
+            ) : (
+              <button onClick={() => onEdit(prop)} style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, padding: '6px 0', borderRadius: 8, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%' }}>
+                <Plus size={11} /> Add Tenant
+              </button>
+            )}
           </div>
         </div>
 
@@ -638,9 +699,20 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
                 </>
               ) : <p style={{ margin: 0, fontSize: 13, color: 'var(--text-3)' }}>No current tenant</p>}
             </div>
-            <button onClick={() => hasTenant ? setShowChangeTenant(true) : onEdit(prop)} style={{ marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '9px 0', borderRadius: 9, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%' }} className="hover:bg-[var(--accent-light)] transition-colors">
-              {hasTenant ? <><UserX size={13} /> Change Tenant</> : <><Plus size={13} /> Add Tenant</>}
-            </button>
+            {hasTenant ? (
+              <div style={{ marginTop: 16, display: 'flex', gap: 8 }}>
+                <button onClick={() => setShowRenewTenant(true)} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '9px 0', borderRadius: 9, background: 'var(--surface-2)', border: 'none', color: 'var(--success)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }} className="hover:bg-[var(--accent-light)] transition-colors">
+                  <RefreshCw size={13} /> Renew
+                </button>
+                <button onClick={() => setShowChangeTenant(true)} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '9px 0', borderRadius: 9, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }} className="hover:bg-[var(--accent-light)] transition-colors">
+                  <UserX size={13} /> Change
+                </button>
+              </div>
+            ) : (
+              <button onClick={() => onEdit(prop)} style={{ marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '9px 0', borderRadius: 9, background: 'var(--surface-2)', border: 'none', color: 'var(--accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', width: '100%' }} className="hover:bg-[var(--accent-light)] transition-colors">
+                <Plus size={13} /> Add Tenant
+              </button>
+            )}
           </div>
 
           {/* Annual Rent */}
@@ -746,6 +818,7 @@ function PropertyCard({ prop, onEdit, onDelete, updateMutation }) {
       <ChequeModal propId={prop.id} currency={cur} buildingName={prop.buildingName} open={showChequeForm} onClose={() => { setShowChequeForm(false); setEditChequeId(null) }} editId={editChequeId} form={chequeForm} setForm={setChequeForm} cheques={cheques} />
 
       <ConfirmModal open={showChangeTenant} onClose={() => setShowChangeTenant(false)} onConfirm={handleChangeTenant} title="Change Tenant?" description="Current tenant will be archived. You'll then enter the new tenant's details." confirmLabel="Archive & Change" loading={addHistoryMutation.isPending} />
+      <ConfirmModal open={showRenewTenant} onClose={() => setShowRenewTenant(false)} onConfirm={handleRenewTenant} title="Renew Tenant?" description="The current contract term will be archived to tenant history. You'll then enter the new term's dates, rent and cheques for the same tenant — ID & Visa documents stay linked." confirmLabel="Archive & Renew" loading={addHistoryMutation.isPending} />
 
       {/* Upload Document Modal */}
       <Modal open={showDocForm} onClose={() => { setShowDocForm(false); setDocForm({ name: '', type: 'contract' }) }} title="Upload Document">
@@ -1027,10 +1100,8 @@ function ChequeModal({ propId, currency, buildingName, open, onClose, editId, fo
           <option value="bounced">Bounced</option>
         </Select>
         {accounts.length > 0 && (
-          <Select label="Deposit into account (when cleared)" hint="Amount is added to this account's balance when cleared, reversed if un-cleared or deleted." value={form.accountId || ''} onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}>
-            <option value="">— Don't touch any balance —</option>
-            {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-          </Select>
+          <AccountPicker label="Deposit into account (when cleared)" hint="Amount is added to this account's balance when cleared, reversed if un-cleared or deleted."
+            accounts={accounts} value={form.accountId || ''} onChange={v => setForm(f => ({ ...f, accountId: v }))} noneLabel="None" />
         )}
         <div className="flex gap-3">
           {editId && <Button variant="destructive" onClick={handleDelete} className="flex-1">Delete</Button>}
@@ -1242,11 +1313,8 @@ function MaintenanceFeeSection({ propId, currency }) {
             <option value="pending">Pending</option>
           </Select>
           {accounts.length > 0 && (
-            <Select label="Pay from account" hint="Deducted from this account's balance while status is Paid."
-              value={form.accountId} onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}>
-              <option value="">— none —</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-            </Select>
+            <AccountPicker label="Pay from account" hint="Deducted from this account's balance while status is Paid."
+              accounts={accounts} value={form.accountId} onChange={v => setForm(f => ({ ...f, accountId: v }))} noneLabel="None" />
           )}
           <div className="grid grid-cols-2 gap-3">
             <Input label="Date Paid" type="date" value={form.datePaid} onChange={e => setForm(f => ({ ...f, datePaid: e.target.value }))} />

@@ -5,16 +5,17 @@ import sharp from 'sharp'
 import { mkdir, writeFile } from 'node:fs/promises'
 
 const GRAD = `<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#0062FF"/>
-    <stop offset="1" stop-color="#7C3AED"/>
+    <stop offset="0" stop-color="#7B7FFF"/>
+    <stop offset="1" stop-color="#4A4EDB"/>
   </linearGradient>`
 
-// UAE Dirham symbol — a "D" with two horizontal strokes through the stem.
-const GLYPH = `<g fill="none" stroke="#FFFFFF" stroke-width="42" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M214,150 L214,362"/>
-    <path d="M214,150 C 366,150 366,362 214,362"/>
-    <line x1="150" y1="216" x2="246" y2="216"/>
-    <line x1="150" y1="296" x2="246" y2="296"/>
+// Nest mark — a simple house/roof glyph. Bounding box is a square (320×320)
+// centered with an equal 96px margin on all sides so it reads correctly once
+// iOS applies its own (tighter) squircle mask on top — asymmetric margins are
+// what made the roof look "stretched" wide on the home screen.
+const GLYPH = `<g fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M96,416 V256 L256,96 L416,256 V416"/>
+    <path d="M201,416 V280 H311 V416"/>
   </g>`
 
 // Full-bleed: corners filled edge-to-edge (platforms apply their own mask/rounding).

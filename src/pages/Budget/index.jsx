@@ -21,6 +21,7 @@ import { normCurrency } from '@/utils/currencies'
 import { monthLabel, currentMonthKey, prevMonth, nextMonth } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
+import { AccountPicker } from '@/components/shared/AccountPicker'
 
 /* ── Shared card shell ───────────────────────────────────────────────────── */
 const CARD = {
@@ -247,15 +248,14 @@ export default function BudgetPage() {
             <Input label={`Actual (${cur})`}  type="number" value={form.actual}  onChange={e => setForm(f => ({ ...f, actual: e.target.value }))}  placeholder="0" />
           </div>
           {accounts.length > 0 && (
-            <Select
+            <AccountPicker
               label={form.type === 'income' ? 'Receive into account (optional)' : 'Pay from account (optional)'}
               hint={`The actual amount ${form.type === 'income' ? 'is added to' : 'is deducted from'} this account's balance. Leave blank for items already tracked elsewhere.`}
+              accounts={accounts}
               value={form.accountId || ''}
-              onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}
-            >
-              <option value="">— Don't touch any balance —</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-            </Select>
+              onChange={v => setForm(f => ({ ...f, accountId: v }))}
+              noneLabel="None"
+            />
           )}
           <Textarea label="Notes" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} placeholder="Optional — payment reference, due date reminder…" />
           <div className="flex gap-3">

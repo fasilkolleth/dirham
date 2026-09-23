@@ -28,7 +28,7 @@ export function NotificationsPanel({ onClose }) {
 
         {/* Header — safe-area inset on the outer wrapper so the dynamic island
             never overlaps the header row (which keeps its fixed height). */}
-        <div className="page-header pt-[calc(env(safe-area-inset-top,0px)+8px)] shrink-0">
+        <div className="page-header pt-[calc(env(safe-area-inset-top,0px)+20px)] shrink-0">
           <div className="px-4 md:px-5 h-14 flex items-center gap-3">
             <div className="w-8 h-8 rounded-full bg-[var(--accent-light)] flex items-center justify-center shrink-0 text-[var(--accent-text)]">
               <Bell size={15} />
