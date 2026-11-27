@@ -323,7 +323,7 @@ async function query({ path, where = [], orderBy, desc, limit = 50 }) {
 // ── MCP protocol ─────────────────────────────────────────────────────────────
 
 const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are fully separate worlds.
-- The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, one short line per entry.
+- The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, in simple friendly everyday words, like a helpful friend: a brief natural confirmation per entry, no IDs, field names or jargon. Show money as "AED 1,250" or "₹10,000".
 - Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
 - Call get_snapshot once at the start of a conversation to learn people, budget categories and accounts.
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
