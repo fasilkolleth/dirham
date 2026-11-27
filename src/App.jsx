@@ -15,6 +15,7 @@ const PlannerPage = lazy(() => import('@/pages/Planner'))
 const PropertiesPage = lazy(() => import('@/pages/Properties'))
 const SettingsPage = lazy(() => import('@/pages/Settings'))
 const CalendarCallbackPage = lazy(() => import('@/pages/CalendarCallback'))
+const ConnectClaudePage = lazy(() => import('@/pages/ConnectClaude'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -116,6 +117,7 @@ function AppRoutes() {
         <Route path="/properties" element={<ProtectedRoute><PropertiesPage /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
         <Route path="/oauth/calendar-callback" element={<ProtectedRoute><CalendarCallbackPage /></ProtectedRoute>} />
+        <Route path="/connect-claude" element={<ConnectClaudePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {user && <DueChequesPrompt />}

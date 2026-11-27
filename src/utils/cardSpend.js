@@ -11,9 +11,17 @@ const inMonth = (iso, year, month) => {
 // This-month purchase summary for a currency-scoped set of cards — shared by
 // the Trackers page header and the Dashboard widget so the "spent this month"
 // number can't drift between the two.
-export function summarizeCardSpend(cards, allTxns, referenceDate = new Date()) {
+//
+// `excludeFlagged: true` additionally drops purchases marked
+// `excludeFromBudget` (e.g. a bill charged to the card then paid off the same
+// day) — used by the Budget/Dashboard group rollups, which ask "how much of
+// my discretionary spend is this", a different question from the credit
+// limit headroom the Trackers/Dashboard card widgets show (they keep every
+// purchase, default behaviour, unchanged).
+export function summarizeCardSpend(cards, allTxns, referenceDate = new Date(), { excludeFlagged = false } = {}) {
   const cardIds = new Set(cards.map(c => c.id))
-  const purchases = allTxns.filter(t => cardIds.has(t.cardId) && t.type === 'purchase')
+  const purchases = allTxns.filter(t =>
+    cardIds.has(t.cardId) && t.type === 'purchase' && !(excludeFlagged && t.excludeFromBudget))
 
   const y = referenceDate.getFullYear()
   const m = referenceDate.getMonth()

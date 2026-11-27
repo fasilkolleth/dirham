@@ -14,18 +14,26 @@ import { summarizeCardSpend } from '@/utils/cardSpend'
 import { useApp } from '@/context/AppContext'
 import { formatCurrency } from '@/utils/currencyFormatter'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
-import { formatDate, toDateInput } from '@/utils/dateHelpers'
+import { formatDate, toDateInput, formatMonthKey } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
 
 const BLANK_CARD = { cardName: '', last4: '', creditLimit: '', availableBalance: '' }
-const blankTxn = () => ({ type: 'purchase', amount: '', merchant: '', date: toDateInput(new Date()), affectsBalance: true })
+const blankTxn = () => ({ type: 'purchase', amount: '', merchant: '', date: toDateInput(new Date()), affectsBalance: true, excludeFromBudget: false })
 
 const isThisMonth = (iso) => {
   if (!iso) return false
   const d = new Date(iso)
   const now = new Date()
   return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+}
+
+const isLastMonth = (iso) => {
+  if (!iso) return false
+  const d = new Date(iso)
+  const now = new Date()
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  return d.getFullYear() === prev.getFullYear() && d.getMonth() === prev.getMonth()
 }
 
 export default function CreditCardsPage() {
@@ -39,6 +47,7 @@ export default function CreditCardsPage() {
   const [deleteTxnId, setDeleteTxnId] = useState(null)
   const [showAddFromSms, setShowAddFromSms] = useState(false)
   const [allTxnsCardId, setAllTxnsCardId] = useState(undefined)
+  const [dueEditCard, setDueEditCard] = useState(null)
 
   const { cards: allCards, isLoading, addMutation, updateMutation, deleteMutation } = useCreditCards()
   const { transactions: allTxns, addMutation: addTxnMutation, updateMutation: updateTxnMutation, deleteMutation: deleteTxnMutation } = useCardTransactions()
@@ -144,6 +153,7 @@ export default function CreditCardsPage() {
             onEditTxn={setEditingTxn}
             onDeleteTxn={setDeleteTxnId}
             onViewAll={() => setAllTxnsCardId(c.id)}
+            onEditDue={() => setDueEditCard(c)}
           />
         ))}
 
@@ -198,6 +208,8 @@ export default function CreditCardsPage() {
 
       <AddFromSmsModal open={showAddFromSms} onClose={() => setShowAddFromSms(false)} />
 
+      <DueEditModal card={dueEditCard} onClose={() => setDueEditCard(null)} updateMutation={updateMutation} />
+
       <AllTransactionsModal
         open={allTxnsCardId !== undefined}
         initialCardId={allTxnsCardId}
@@ -212,7 +224,7 @@ export default function CreditCardsPage() {
   )
 }
 
-function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, onDeleteTxn, onViewAll }) {
+function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, onDeleteTxn, onViewAll, onEditDue }) {
   const [expanded, setExpanded] = useState(false)
   const cur = normCurrency(card.currency)
   const limit = Number(card.creditLimit) || 0
@@ -222,6 +234,19 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, on
     .filter(t => t.type === 'purchase' && isThisMonth(t.date))
     .reduce((s, t) => s + (Number(t.amount) || 0), 0)
   const sorted = [...transactions].sort((a, b) => new Date(b.date) - new Date(a.date))
+
+  // Due = last month's statement (every purchase, unlike the budget's
+  // excludeFromBudget filter — the bank still bills you for those). A manual
+  // override only applies for the month it was set in, so it can't go stale.
+  const autoDue = transactions
+    .filter(t => t.type === 'purchase' && isLastMonth(t.date))
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0)
+  const hasOverride = card.dueAmountMonth === formatMonthKey() && card.dueAmount != null
+  const due = hasOverride ? Number(card.dueAmount) : autoDue
+  const paid = transactions
+    .filter(t => t.type === 'payment' && isThisMonth(t.date))
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0)
+  const billSettled = due > 0 && paid >= due
 
   return (
     <Card>
@@ -257,6 +282,26 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, on
           <p className="text-xs text-[var(--text-2)] mt-4">{formatCurrency(used, cur)} used of {formatCurrency(limit, cur)} limit</p>
         </div>
 
+        {due > 0 && (
+          <div className="mt-4 pt-3 border-t border-[var(--border)] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-3)]">This Month's Bill</p>
+                <button onClick={onEditDue} title="Edit due amount" className="text-[var(--text-3)] hover:text-[var(--accent-text)] transition-colors"><Pencil size={11} /></button>
+              </div>
+              <p className="text-xs text-[var(--text-2)] mt-1">
+                Due {formatCurrency(due, cur)}{!hasOverride && ' (auto)'} · Paid {formatCurrency(paid, cur)}
+              </p>
+            </div>
+            <span className={cn(
+              'text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full shrink-0',
+              billSettled ? 'bg-[var(--success-bg)] text-[var(--success)]' : 'bg-[var(--warning-bg)] text-[var(--warning)]'
+            )}>
+              {billSettled ? 'Paid' : `${formatCurrency(Math.max(due - paid, 0), cur)} left`}
+            </span>
+          </div>
+        )}
+
         <div className="mt-4 pt-3 border-t border-[var(--border)]">
           <button onClick={() => setExpanded(v => !v)} className="flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:opacity-80 transition-opacity">
             {expanded ? <>Hide transactions <ChevronUp size={13} /></> : <>Transactions <ChevronDown size={13} /></>}
@@ -291,7 +336,12 @@ function TransactionRow({ t, cur, onEdit, onDelete, cardName }) {
         {t.type === 'payment' ? <Wallet size={13} /> : <ShoppingBag size={13} />}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-medium text-[var(--text-1)] truncate">{t.merchant || (t.type === 'payment' ? 'Payment' : 'Purchase')}</p>
+        <div className="flex items-center gap-1.5">
+          <p className="text-xs font-medium text-[var(--text-1)] truncate">{t.merchant || (t.type === 'payment' ? 'Payment' : 'Purchase')}</p>
+          {t.excludeFromBudget && (
+            <span className="shrink-0 text-[9.5px] font-bold uppercase tracking-wide text-[var(--text-3)] bg-[var(--surface-3)] px-1.5 py-px rounded-full">Excluded</span>
+          )}
+        </div>
         <p className="text-[11px] text-[var(--text-3)] truncate">
           {formatDate(t.date)}
           {cardName && ` · ${cardName}`}
@@ -384,7 +434,7 @@ function TxnModal({ card, editTxn, onClose, addMutation, updateMutation, updateC
   const key = editTxn?.id || card?.id || null
   if (key && loadedFor !== key) {
     setForm(editTxn
-      ? { type: editTxn.type || 'purchase', amount: String(editTxn.amount ?? ''), merchant: editTxn.merchant || '', date: editTxn.date || toDateInput(new Date()), affectsBalance: false }
+      ? { type: editTxn.type || 'purchase', amount: String(editTxn.amount ?? ''), merchant: editTxn.merchant || '', date: editTxn.date || toDateInput(new Date()), affectsBalance: false, excludeFromBudget: !!editTxn.excludeFromBudget }
       : blankTxn())
     setLoadedFor(key)
   }
@@ -401,13 +451,14 @@ function TxnModal({ card, editTxn, onClose, addMutation, updateMutation, updateC
       if (editTxn) {
         await updateMutation.mutateAsync({
           id: editTxn.id,
-          data: { type: form.type, amount, merchant: form.merchant.trim(), date: form.date },
+          data: { type: form.type, amount, merchant: form.merchant.trim(), date: form.date, excludeFromBudget: form.type === 'purchase' ? form.excludeFromBudget : false },
         })
         toast.success('Transaction updated')
       } else {
         await addMutation.mutateAsync({
           cardId: card.id, last4: card.last4, type: form.type,
           amount, merchant: form.merchant.trim(), date: form.date,
+          excludeFromBudget: form.type === 'purchase' ? form.excludeFromBudget : false,
         })
         const limit = Number(card.creditLimit) || 0
         const available = Number(card.availableBalance ?? limit)
@@ -434,6 +485,22 @@ function TxnModal({ card, editTxn, onClose, addMutation, updateMutation, updateC
           <Input label="Merchant (optional)" value={form.merchant} onChange={e => setForm(f => ({ ...f, merchant: e.target.value }))} placeholder="e.g. Lulu Hypermarket" />
         )}
         <Input label="Date" type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
+        {form.type === 'purchase' && (
+          <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={form.excludeFromBudget}
+              onChange={e => setForm(f => ({ ...f, excludeFromBudget: e.target.checked }))}
+            />
+            <span>
+              Don't count as personal spending
+              <span className="block text-[var(--text-3)] mt-0.5">
+                For a bill paid off the card and settled immediately — keeps it out of the Credit Cards budget.
+              </span>
+            </span>
+          </label>
+        )}
         {!editTxn && (
           <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
             <input
@@ -453,6 +520,51 @@ function TxnModal({ card, editTxn, onClose, addMutation, updateMutation, updateC
         <div className="flex gap-3">
           <Button variant="secondary" onClick={onClose} className="flex-1">Cancel</Button>
           <Button onClick={submit} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+// Override applies to the current month only (dueAmountMonth), so it can
+// never go stale — a fresh month silently falls back to the auto-calculated
+// figure until edited again.
+function DueEditModal({ card, onClose, updateMutation }) {
+  const [value, setValue] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [loadedFor, setLoadedFor] = useState(null)
+
+  if (card && loadedFor !== card.id) {
+    setValue(card.dueAmountMonth === formatMonthKey() && card.dueAmount != null ? String(card.dueAmount) : '')
+    setLoadedFor(card.id)
+  }
+  if (!card && loadedFor !== null) setLoadedFor(null)
+
+  if (!card) return null
+  const cur = normCurrency(card.currency)
+
+  const save = async (data) => {
+    setSaving(true)
+    try {
+      await updateMutation.mutateAsync({ id: card.id, data })
+      toast.success('Due amount updated')
+      onClose()
+    } catch (err) { console.error(err); toast.error('Failed to save') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <Modal open={!!card} onClose={onClose} title={`Due Amount — ${card.cardName}`}>
+      <div className="space-y-4">
+        <Input
+          label={`This month's due (${cur})`}
+          type="number" value={value}
+          onChange={e => setValue(e.target.value)}
+          placeholder="Auto-calculated from last month's purchases"
+        />
+        <div className="flex gap-3">
+          <Button variant="secondary" onClick={() => save({ dueAmount: null, dueAmountMonth: null })} disabled={saving} className="flex-1">Use calculated</Button>
+          <Button onClick={() => save({ dueAmount: Number(value) || 0, dueAmountMonth: formatMonthKey() })} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
         </div>
       </div>
     </Modal>

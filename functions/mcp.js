@@ -1,0 +1,539 @@
+// Claude connector: a remote MCP server (Streamable HTTP, JSON responses only)
+// plus the minimal OAuth 2.1 authorization server Claude needs to connect to it.
+// Served through Firebase Hosting rewrites (firebase.json) so the MCP endpoint,
+// the OAuth endpoints and the /.well-known metadata all share the app's domain.
+//
+// Sign-in reuses the app's own login: /mcp/authorize sends the browser to the
+// /connect-claude page, where the signed-in owner taps Allow and the
+// approveClaudeConnect callable (index.js) issues the one-time code.
+//
+// Writes mirror the app's own hooks (useLending, useBorrowing, useBudget) with
+// the admin SDK, the same way cardSmsWebhook mirrors firestore.js.
+import admin from 'firebase-admin'
+import crypto from 'node:crypto'
+import { HttpsError } from 'firebase-functions/v2/https'
+
+const db = () => admin.firestore()
+const now = () => admin.firestore.FieldValue.serverTimestamp()
+
+// Hosted Claude apps (web, desktop, mobile) all use this callback.
+const CLAUDE_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback']
+// Never readable through the query tool: OAuth state, tokens, the FCM token.
+const HIDDEN = new Set(['user_calendar', 'mcp_auth', 'mcp_codes', 'mcp_tokens'])
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('base64url')
+const randomToken = () => crypto.randomBytes(32).toString('base64url')
+export const pkceOk = (verifier, challenge) => !!verifier && !!challenge && sha256(verifier) === challenge
+
+// ── Pure helpers (covered by mcp.selfcheck.js) ───────────────────────────────
+
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim()
+// Same two-world rule as src/utils/currencies.js normCurrency.
+export const cur = (c) => (String(c || '').toUpperCase() === 'INR' ? 'INR' : 'AED')
+// Same doc ids as budgetDocId() in src/hooks/useBudget.js.
+export const budgetDocId = (month, currency) => (cur(currency) === 'AED' ? month : `${month}__${cur(currency)}`)
+export const todayDubai = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())
+
+// Exact name first; a bare first name also matches a full one ("Rahul" ↔
+// "Rahul Kumar"), but a full name never loosens ("Rahul P" is someone else).
+// Returns every candidate; the caller rejects them if they're different people.
+export const matchName = (rows, name) => {
+  const n = norm(name)
+  const exact = rows.filter((r) => norm(r.name) === n)
+  if (exact.length || n.includes(' ')) return exact
+  return rows.filter((r) => norm(r.name).split(' ')[0] === n)
+}
+
+// Adds `amount` to the month's item for that category, or appends a new item.
+// Mirrors reconcileItemPosting in useBudget: an account-linked item's
+// postedAmount follows actual, and `posted` is how much that moved, so the
+// app's next save of the item doesn't post it a second time.
+export const addToBudget = (items, { type, category, amount, accountId, newId }) => {
+  const i = items.findIndex((it) => it.type === type && norm(it.category) === norm(category))
+  if (i < 0) {
+    const item = {
+      id: newId, category, type, planned: 0, actual: amount, notes: 'Added via Claude',
+      accountId: accountId || '', groupId: '', postedAmount: accountId ? amount : 0,
+    }
+    return { items: [...items, item], item, created: true, posted: item.postedAmount }
+  }
+  const prev = items[i]
+  const actual = (Number(prev.actual) || 0) + amount
+  const item = { ...prev, actual, postedAmount: prev.accountId ? actual : 0 }
+  const posted = item.postedAmount - (Number(prev.postedAmount) || 0)
+  return { items: items.map((x, k) => (k === i ? item : x)), item, created: false, posted }
+}
+
+// Reverses addToBudget. Drops the item only if this connector created it and
+// nothing else has been put on it since.
+export const undoBudget = (items, { itemId, amount, created }) => {
+  const prev = items.find((x) => x.id === itemId)
+  if (!prev) return { items, item: null, posted: 0 }
+  const prevPosted = Number(prev.postedAmount) || 0
+  const actual = (Number(prev.actual) || 0) - amount
+  if (created && actual <= 0 && !Number(prev.planned)) {
+    return { items: items.filter((x) => x.id !== itemId), item: prev, posted: -prevPosted }
+  }
+  const item = { ...prev, actual, postedAmount: prev.accountId ? actual : 0 }
+  return { items: items.map((x) => (x.id === itemId ? item : x)), item, posted: item.postedAmount - prevPosted }
+}
+
+// ── Firestore helpers ────────────────────────────────────────────────────────
+
+// Timestamps → ISO strings, raw SMS text dropped (noise for the model).
+const clean = (data) => Object.fromEntries(Object.entries(data)
+  .filter(([k]) => k !== 'rawText')
+  .map(([k, v]) => [k, typeof v?.toDate === 'function' ? v.toDate().toISOString() : v]))
+
+const all = async (name) => (await db().collection(name).get()).docs.map((d) => clean({ id: d.id, ...d.data() }))
+
+// Mirror of adjustAccountBalance (firestore.js): SMS-tracked accounts (account
+// number on file) keep the bank's balance, only the posting is logged.
+async function adjust(accountId, delta, reason, sourceType, sourceId) {
+  if (!accountId || !delta) return
+  const acc = db().collection('bank_accounts').doc(accountId)
+  if (!(await acc.get()).data()?.accountNumber) {
+    await acc.update({ balance: admin.firestore.FieldValue.increment(delta) })
+  }
+  await db().collection('bank_balance_history').add({
+    accountId, delta, reason, sourceType, sourceId, date: new Date().toISOString(), updatedAt: now(),
+  })
+}
+
+async function findAccount(name, currency) {
+  if (!name) return null
+  const n = norm(name)
+  const hits = (await all('bank_accounts')).filter((a) => cur(a.currency) === currency && (
+    a.id === name || norm(a.bankName).includes(n) || (n.length >= 3 && String(a.accountNumber || '').endsWith(n))))
+  if (hits.length === 1) return hits[0]
+  throw new Error(hits.length
+    ? `"${name}" matches several ${currency} accounts: ${hits.map((a) => a.bankName).join(', ')}`
+    : `No ${currency} bank account matches "${name}"`)
+}
+
+const LOANS = {
+  lending: { person: 'borrowerName', amount: 'amountLent', date: 'dateLent' },
+  borrowing: { person: 'lenderName', amount: 'amountBorrowed', date: 'dateBorrowed' },
+}
+
+async function openLoans(kind) {
+  const f = LOANS[kind]
+  return (await all(kind))
+    .map((l) => ({ ...l, name: l[f.person], amount: Number(l[f.amount]) || 0, date: l[f.date] || '' }))
+    .map((l) => ({ ...l, remaining: Math.max(0, l.amount - (Number(l.totalRepaid) || 0)) }))
+    .filter((l) => l.remaining > 0)
+}
+
+async function recomputeRepaid(loanRef) {
+  const snap = await loanRef.collection('repayments').get()
+  await loanRef.update({ totalRepaid: snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0) })
+}
+
+const onePerson = (hits, name) => {
+  const names = [...new Set(hits.map((h) => h.name))]
+  if (names.length > 1) throw new Error(`"${name}" matches several people: ${names.join(', ')}. Use the full name.`)
+  return hits
+}
+
+// ── record / undo ────────────────────────────────────────────────────────────
+
+// "gave" / "received" pick the loan direction themselves: money back to
+// someone you owe is a repayment, otherwise it's a new loan.
+async function recordLoan(e, amount, date) {
+  if (!e.person?.trim()) throw new Error('person is required')
+  const gave = e.kind === 'gave'
+  const repayKind = gave ? 'borrowing' : 'lending'
+  const delta = gave ? -amount : amount
+
+  let loans = await openLoans(repayKind)
+  if (e.currency) loans = loans.filter((l) => cur(l.currency) === cur(e.currency))
+  const hits = onePerson(matchName(loans, e.person), e.person)
+
+  if (hits.length) {
+    // ponytail: oldest open loan first; an overpayment just settles it (the app clamps remaining at 0).
+    const loan = hits.sort((a, b) => String(a.date).localeCompare(String(b.date)))[0]
+    const currency = cur(loan.currency)
+    const account = await findAccount(e.account, currency)
+    const loanRef = db().collection(repayKind).doc(loan.id)
+    const rep = await loanRef.collection('repayments').add({
+      amount, date, notes: e.note || 'Added via Claude', accountId: account?.id || '', createdAt: now(),
+    })
+    await recomputeRepaid(loanRef)
+    await adjust(account?.id, delta, gave ? 'Loan repayment paid' : 'Loan repayment received',
+      gave ? 'borrow_repayment' : 'lending_repayment', loan.id)
+    return {
+      text: `Repayment ${gave ? 'to' : 'from'} ${loan.name}: ${amount} ${currency}, ${Math.max(0, loan.remaining - amount)} left${account ? ` (${account.bankName})` : ''}`,
+      undo: { op: 'repayment', kind: repayKind, loanId: loan.id, repaymentId: rep.id, accountId: account?.id || '', delta },
+    }
+  }
+
+  const kind = gave ? 'lending' : 'borrowing'
+  const f = LOANS[kind]
+  const currency = cur(e.currency)
+  const account = await findAccount(e.account, currency)
+  // Link to the existing contact so the app groups it with that person's other loans.
+  const contact = onePerson(matchName(await all('contacts'), e.person), e.person)[0]
+  const name = contact?.name || e.person.trim()
+  const ref = await db().collection(kind).add({
+    contactId: contact?.id || '', [f.person]: name, [f.amount]: amount, [f.date]: date,
+    reason: e.note || '', repaymentPlan: 'lump_sum', agreedDueDate: e.dueDate || '',
+    notes: 'Added via Claude', accountId: account?.id || '', currency, createdAt: now(),
+  })
+  await adjust(account?.id, delta, `${gave ? 'Lent to' : 'Borrowed from'} ${name}`, kind, ref.id)
+  return {
+    text: `New ${kind === 'lending' ? 'lending to' : 'borrowing from'} ${name}: ${amount} ${currency}${account ? ` (${account.bankName})` : ''}`,
+    undo: { op: 'loan', kind, id: ref.id, accountId: account?.id || '', delta },
+  }
+}
+
+async function recordBudget(e, amount, date) {
+  if (!e.category?.trim()) throw new Error('category is required')
+  const currency = cur(e.currency)
+  const month = date.slice(0, 7)
+  const docId = budgetDocId(month, currency)
+  // ponytail: a named account only links a NEW item; an existing item keeps its own link.
+  const account = await findAccount(e.account, currency)
+  const ref = db().collection('budgets').doc(docId)
+  const snap = await ref.get()
+  const r = addToBudget(snap.data()?.items || [], {
+    type: e.kind, category: e.category.trim(), amount, accountId: account?.id, newId: crypto.randomUUID(),
+  })
+  await ref.set({ items: r.items, ...(snap.exists ? {} : { month, createdAt: new Date().toISOString() }) }, { merge: true })
+  await adjust(r.item.accountId, (e.kind === 'income' ? 1 : -1) * r.posted, r.item.category, 'budget', r.item.id)
+  return {
+    text: `${e.kind === 'income' ? 'Income' : 'Expense'} ${amount} ${currency} → ${r.item.category} (${month})${r.created ? ', new category' : ''}: ${r.item.actual} of ${r.item.planned || 0} planned`,
+    undo: { op: 'budget', docId, itemId: r.item.id, amount, created: r.created },
+  }
+}
+
+async function recordOne(e) {
+  const amount = Number(e.amount)
+  if (!(amount > 0)) throw new Error('amount must be a positive number')
+  const date = e.date || todayDubai()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD')
+  if (e.kind === 'gave' || e.kind === 'received') return recordLoan(e, amount, date)
+  if (e.kind === 'expense' || e.kind === 'income') return recordBudget(e, amount, date)
+  throw new Error(`unknown kind "${e.kind}"`)
+}
+
+const undoRef = () => db().collection('config').doc('claude_undo')
+
+async function record({ entries }) {
+  if (!Array.isArray(entries) || !entries.length) throw new Error('entries must be a non-empty array')
+  const lines = [], ops = []
+  for (const e of entries) {
+    try {
+      const r = await recordOne(e)
+      lines.push(`✓ ${r.text}`)
+      ops.push(r.undo)
+    } catch (err) {
+      lines.push(`✗ ${e.kind} ${e.amount ?? ''} ${e.person || e.category || ''}: ${err.message}`)
+    }
+  }
+  if (ops.length) {
+    const stack = (await undoRef().get()).data()?.stack || []
+    // ponytail: last 20 messages are undoable; older ones are fixed in the app.
+    await undoRef().set({ stack: [...stack, { at: new Date().toISOString(), summary: lines.filter((l) => l.startsWith('✓')).map((l) => l.slice(2)).join('; '), ops }].slice(-20) })
+  }
+  return lines.join('\n')
+}
+
+// Each branch first checks the record still exists: if it was already deleted
+// in the app, the app reversed its posting too, so reversing again would
+// move the bank balance twice.
+async function undoOp(op) {
+  if (op.op === 'loan') {
+    const ref = db().collection(op.kind).doc(op.id)
+    if (!(await ref.get()).exists) return
+    if (!(await ref.collection('repayments').limit(1).get()).empty) {
+      throw new Error('that loan has repayments now, delete it in the app')
+    }
+    await adjust(op.accountId, -op.delta, `${op.kind === 'lending' ? 'Lending' : 'Borrowing'} removed`, op.kind, op.id)
+    await ref.delete()
+  } else if (op.op === 'repayment') {
+    const loanRef = db().collection(op.kind).doc(op.loanId)
+    const repRef = loanRef.collection('repayments').doc(op.repaymentId)
+    if (!(await repRef.get()).exists || !(await loanRef.get()).exists) return
+    await repRef.delete()
+    await recomputeRepaid(loanRef)
+    await adjust(op.accountId, -op.delta, 'Loan repayment reversed',
+      op.kind === 'lending' ? 'lending_repayment' : 'borrow_repayment', op.loanId)
+  } else if (op.op === 'budget') {
+    const ref = db().collection('budgets').doc(op.docId)
+    const r = undoBudget((await ref.get()).data()?.items || [], op)
+    if (!r.item) return
+    await ref.set({ items: r.items }, { merge: true })
+    await adjust(r.item.accountId, (r.item.type === 'income' ? 1 : -1) * r.posted, `${r.item.category} (undo)`, 'budget', r.item.id)
+  }
+}
+
+async function undo() {
+  const stack = (await undoRef().get()).data()?.stack || []
+  const last = stack.pop()
+  if (!last) return 'Nothing to undo.'
+  await undoRef().set({ stack }) // popped first, so a retry can never undo twice
+  const errors = []
+  for (const op of [...last.ops].reverse()) {
+    try { await undoOp(op) } catch (err) { errors.push(err.message) }
+  }
+  return `Undid: ${last.summary}${errors.length ? `\nCould not undo: ${errors.join('; ')}` : ''}`
+}
+
+// ── read tools ───────────────────────────────────────────────────────────────
+
+async function snapshot() {
+  const today = todayDubai()
+  const month = today.slice(0, 7)
+  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr] = await Promise.all([
+    all('bank_accounts'), all('credit_cards'), all('emi_tracker'), all('contacts'),
+    openLoans('lending'), openLoans('borrowing'),
+    db().collection('budgets').doc(budgetDocId(month, 'AED')).get(),
+    db().collection('budgets').doc(budgetDocId(month, 'INR')).get(),
+  ])
+  const loan = (l) => ({ id: l.id, person: l.name, amount: l.amount, remaining: l.remaining, currency: cur(l.currency), date: l.date, dueDate: l.agreedDueDate || '' })
+  const budget = (snap) => (snap.data()?.items || []).map((i) => ({ category: i.category, type: i.type, planned: Number(i.planned) || 0, actual: Number(i.actual) || 0 }))
+  return {
+    today, month,
+    accounts: accounts.map((a) => ({ id: a.id, bank: a.bankName, type: a.accountType, currency: cur(a.currency), balance: a.balance, last4: String(a.accountNumber || '').slice(-4) || null })),
+    creditCards: cards,
+    emis,
+    people: contacts.map((c) => c.name),
+    openLending: lending.map(loan),
+    openBorrowing: borrowing.map(loan),
+    budget: { AED: budget(aed), INR: budget(inr) },
+  }
+}
+
+async function query({ path, where = [], orderBy, desc, limit = 50 }) {
+  const segs = String(path || '').split('/').filter(Boolean)
+  if (!segs.length || HIDDEN.has(segs[0]) || (segs[0] === 'config' && segs[1] === 'push')) throw new Error(`"${path}" is not readable`)
+  if (segs.length % 2 === 0) {
+    const d = await db().doc(segs.join('/')).get()
+    return d.exists ? clean({ id: d.id, ...d.data() }) : null
+  }
+  let q = db().collection(segs.join('/'))
+  for (const [field, op, value] of where) q = q.where(field, op, value)
+  if (orderBy) q = q.orderBy(orderBy, desc ? 'desc' : 'asc')
+  q = q.limit(Math.min(Number(limit) || 50, 500))
+  return (await q.get()).docs
+    .filter((d) => !(segs[0] === 'config' && d.id === 'push'))
+    .map((d) => clean({ id: d.id, ...d.data() }))
+}
+
+// ── MCP protocol ─────────────────────────────────────────────────────────────
+
+const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are fully separate worlds.
+- The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, one short line per entry.
+- Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
+- Call get_snapshot once at the start of a conversation to learn people, budget categories and accounts.
+- Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
+- Budget conventions: Net = cash flow (income − expenses), Remaining = planned − actual, Budget Spent = expenses only.
+- "undo", "wrong", "cancel that" → call undo.`
+
+const TOOLS = [
+  {
+    name: 'get_snapshot',
+    description: 'Current state in one call: today, bank balances, credit cards, EMIs, known people, open lending/borrowing, and this month\'s budget items (AED and INR). Call once at the start of a conversation.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'query',
+    description: 'Read any Firestore collection or document for details get_snapshot lacks. Collections: budgets (doc ids "YYYY-MM" for AED, "YYYY-MM__INR" for INR; items[] of {category,type,planned,actual}), lending, borrowing (each with a repayments subcollection), bank_accounts, bank_transactions, bank_balance_history, credit_cards, credit_card_transactions, emi_tracker, transfers, contacts, property_owned, config. A path with an even number of segments reads one document.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'e.g. "credit_card_transactions", "budgets/2026-10__INR", "lending/<id>/repayments"' },
+        where: { type: 'array', description: 'Filters as [field, op, value], e.g. [["date", ">=", "2026-10-01"]]', items: { type: 'array' } },
+        orderBy: { type: 'string' },
+        desc: { type: 'boolean' },
+        limit: { type: 'number', description: 'Default 50, max 500' },
+      },
+      required: ['path'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'record',
+    description: 'Save one or more entries at once, immediately. kinds: "gave" = money the user handed to a person (repays what the user owes them, otherwise a new lending); "received" = money a person handed to the user (repays what they owe, otherwise a new borrowing); "expense" / "income" = adds to that month\'s budget category (use an existing category name when one fits). Do not ask to confirm; the user can say undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entries: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['gave', 'received', 'expense', 'income'] },
+              amount: { type: 'number' },
+              person: { type: 'string', description: 'For gave/received, in English' },
+              category: { type: 'string', description: 'For expense/income, in English' },
+              currency: { type: 'string', enum: ['AED', 'INR'], description: 'Omit for the default (AED, or the loan\'s own currency for a repayment)' },
+              date: { type: 'string', description: 'YYYY-MM-DD, omit for today' },
+              account: { type: 'string', description: 'Bank name or account id, only if the user named one' },
+              dueDate: { type: 'string', description: 'YYYY-MM-DD, new loans only' },
+              note: { type: 'string' },
+            },
+            required: ['kind', 'amount'],
+          },
+        },
+      },
+      required: ['entries'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'undo',
+    description: 'Reverse the most recent record call (all its entries). Call again to go further back.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+]
+
+const HANDLERS = { get_snapshot: snapshot, query, record, undo }
+
+async function rpc(msg) {
+  if (!msg || msg.id === undefined) return null // notification: nothing to answer
+  const ok = (result) => ({ jsonrpc: '2.0', id: msg.id, result })
+  switch (msg.method) {
+    case 'initialize':
+      // ponytail: echoes the client's protocol version; tools-only servers are the same across versions.
+      return ok({
+        protocolVersion: msg.params?.protocolVersion || '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'nest-finance', version: '1.0.0' },
+        instructions: INSTRUCTIONS,
+      })
+    case 'ping':
+      return ok({})
+    case 'tools/list':
+      return ok({ tools: TOOLS })
+    case 'tools/call': {
+      const fn = HANDLERS[msg.params?.name]
+      if (!fn) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `Unknown tool: ${msg.params?.name}` } }
+      try {
+        const out = await fn(msg.params.arguments || {})
+        return ok({ content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] })
+      } catch (err) {
+        return ok({ content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true })
+      }
+    }
+    default:
+      return { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } }
+  }
+}
+
+// ── OAuth ────────────────────────────────────────────────────────────────────
+
+// Reads and deletes a one-time doc in one transaction, so two concurrent
+// requests can never both redeem it.
+const consume = (ref) => db().runTransaction(async (t) => {
+  const snap = await t.get(ref)
+  if (snap.exists) t.delete(ref)
+  return snap.data()
+})
+
+// Called by approveClaudeConnect once the owner taps Allow on /connect-claude.
+export async function approveAuthRequest(reqId) {
+  if (!reqId || reqId.includes('/')) throw new HttpsError('invalid-argument', 'Missing request')
+  const r = await consume(db().collection('mcp_auth').doc(reqId))
+  if (!r || r.expiresAt < Date.now()) {
+    throw new HttpsError('failed-precondition', 'This request expired. Click Connect in Claude again.')
+  }
+  const code = randomToken()
+  await db().collection('mcp_codes').doc(sha256(code)).set({
+    redirectUri: r.redirectUri, codeChallenge: r.codeChallenge, expiresAt: Date.now() + 5 * 60e3,
+  })
+  const url = new URL(r.redirectUri)
+  url.searchParams.set('code', code)
+  if (r.state) url.searchParams.set('state', r.state)
+  return { redirect: url.toString() }
+}
+
+// Firebase Hosting forwards the public host; that's the URL Claude was given.
+const baseUrl = (req) => `https://${req.get('x-forwarded-host') || req.get('host')}`
+
+export async function handleMcpHttp(req, res) {
+  const base = baseUrl(req)
+  const p = req.path.replace(/\/+$/, '') || '/'
+  res.set('Cache-Control', 'no-store')
+
+  if (p.startsWith('/.well-known/oauth-protected-resource')) {
+    return res.json({ resource: `${base}/mcp`, authorization_servers: [base], bearer_methods_supported: ['header'] })
+  }
+  if (p.startsWith('/.well-known/oauth-authorization-server') || p.startsWith('/.well-known/openid-configuration')) {
+    return res.json({
+      issuer: base,
+      authorization_endpoint: `${base}/mcp/authorize`,
+      token_endpoint: `${base}/mcp/token`,
+      registration_endpoint: `${base}/mcp/register`,
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+    })
+  }
+
+  // Dynamic client registration. Nothing to store: who gets a token is decided
+  // by the redirect_uri allowlist + the owner's approval, not the client id.
+  if (p === '/mcp/register' && req.method === 'POST') {
+    return res.status(201).json({
+      client_id: randomToken(),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      client_name: req.body?.client_name,
+      redirect_uris: req.body?.redirect_uris || [],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+    })
+  }
+
+  // ponytail: unauthenticated, so spam could pile up mcp_auth docs; add a TTL policy if that ever happens.
+  if (p === '/mcp/authorize') {
+    const q = req.query
+    if (!CLAUDE_CALLBACKS.includes(q.redirect_uri)) return res.status(400).send('Unknown redirect_uri')
+    if (q.response_type !== 'code' || q.code_challenge_method !== 'S256' || !q.code_challenge) {
+      return res.status(400).send('Expected response_type=code with an S256 code_challenge')
+    }
+    const reqRef = await db().collection('mcp_auth').add({
+      // Short on purpose: an Allow link someone else started and sent you
+      // goes stale before it's useful to them.
+      redirectUri: q.redirect_uri, codeChallenge: q.code_challenge, state: q.state || '', expiresAt: Date.now() + 3 * 60e3,
+    })
+    return res.redirect(302, `${base}/connect-claude?req=${reqRef.id}`)
+  }
+
+  if (p === '/mcp/token' && req.method === 'POST') {
+    const b = req.body || {}
+    if (b.grant_type !== 'authorization_code') return res.status(400).json({ error: 'unsupported_grant_type' })
+    // Single use, even when the checks below fail.
+    const c = await consume(db().collection('mcp_codes').doc(sha256(String(b.code || ''))))
+    if (!c || c.expiresAt < Date.now() || c.redirectUri !== b.redirect_uri || !pkceOk(b.code_verifier, c.codeChallenge)) {
+      return res.status(400).json({ error: 'invalid_grant' })
+    }
+    const token = randomToken()
+    // ponytail: non-expiring token, stored hashed. Revoke by deleting the mcp_tokens collection in the Firebase console.
+    await db().collection('mcp_tokens').doc(sha256(token)).set({ createdAt: now() })
+    return res.json({ access_token: token, token_type: 'Bearer' })
+  }
+
+  if (p === '/mcp') {
+    if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').end()
+    const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '')
+    if (!token || !(await db().collection('mcp_tokens').doc(sha256(token)).get()).exists) {
+      return res.status(401)
+        .set('WWW-Authenticate', `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`)
+        .json({ error: 'invalid_token' })
+    }
+    const msgs = Array.isArray(req.body) ? req.body : [req.body]
+    const replies = []
+    for (const m of msgs) { // sequential: record/undo must not interleave
+      const r = await rpc(m)
+      if (r) replies.push(r)
+    }
+    if (!replies.length) return res.status(202).end()
+    return res.json(Array.isArray(req.body) ? replies : replies[0])
+  }
+
+  return res.status(404).end()
+}

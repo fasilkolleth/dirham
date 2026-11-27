@@ -22,6 +22,10 @@ export const saveSettings = (data) => setDoc(doc(db, 'config', 'settings'), data
 export const getBudgetTemplate = (docId = 'budget_template') => getDoc(doc(db, 'config', docId))
 export const saveBudgetTemplate = (docId, data) => setDoc(doc(db, 'config', docId), data, { merge: true })
 
+// Shared across currencies — group names ("Rent", "Credit Cards") aren't currency-specific.
+export const getBudgetGroups = () => getDoc(doc(db, 'config', 'budget_groups'))
+export const saveBudgetGroups = (data) => setDoc(doc(db, 'config', 'budget_groups'), data, { merge: true })
+
 // ── Budget ────────────────────────────────────────────────────────────────────
 export const getBudget = (monthKey) => getDoc(doc(db, 'budgets', monthKey))
 export const saveBudget = (monthKey, data) => setDoc(doc(db, 'budgets', monthKey), data, { merge: true })

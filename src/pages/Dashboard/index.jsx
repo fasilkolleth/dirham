@@ -10,6 +10,7 @@ import {
 import { Layout } from '@/components/layout/Layout'
 import { FlagCurrencySwitcher } from '@/components/shared/FlagCurrencySwitcher'
 import { BankLogo } from '@/components/shared/BankLogo'
+import { CategoryIcon } from '@/components/shared/CategoryIcon'
 import { NotificationsPanel } from './NotificationsPanel'
 import { useApp } from '@/context/AppContext'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
@@ -18,6 +19,8 @@ import { useCreditCards, useCardTransactions } from '@/hooks/useCreditCards'
 import { summarizeCardSpend } from '@/utils/cardSpend'
 import { useEMI } from '@/hooks/useEMI'
 import { useBudget } from '@/hooks/useBudget'
+import { useBudgetGroups } from '@/hooks/useBudgetGroups'
+import { groupItems, groupTotals, applyCardLinkedActual } from '@/utils/budgetGroups'
 import { useLending } from '@/hooks/useLending'
 import { useBorrowing } from '@/hooks/useBorrowing'
 import { useOwnedProperties, useRentedProperties } from '@/hooks/useProperties'
@@ -47,6 +50,92 @@ function relLabel(days) {
   if (days === 0)  return 'Today'
   if (days === 1)  return 'Tomorrow'
   return `In ${days}d`
+}
+
+/* ── Progress-bar coloring — shared by every gauge on this page ──────────
+   'bad'/'warn'/'good' map to the app's existing danger/warning/success
+   palette. 'neutral' (accent/brand blue) is for a savings-style goal that's
+   still in progress — not yet met isn't a warning, so it shouldn't render
+   as one. */
+function tierColor(tier) {
+  switch (tier) {
+    case 'bad':  return 'var(--danger)'
+    case 'warn': return 'var(--warning)'
+    case 'good': return 'var(--success)'
+    default:     return 'var(--accent)'
+  }
+}
+
+// Spending-cap semantic — "planned" is a ceiling, higher usage is worse.
+// Used for Credit Cards, plain expense categories, and credit-limit
+// utilization — anywhere going over 100% is the bad outcome. Landing
+// exactly on the cap (100%) is the best case, not a failure, so it stays
+// amber ("cutting it close") — red is reserved for pct > 100, matching the
+// "left"/"over" text label's own boundary (remaining >= 0 → "left").
+function capTier(pct) {
+  return pct > 100 ? 'bad' : pct >= 80 ? 'warn' : 'good'
+}
+
+function tierBg(tier) {
+  switch (tier) {
+    case 'bad':  return 'var(--danger-bg)'
+    case 'warn': return 'var(--warning-bg)'
+    case 'good': return 'var(--success-bg)'
+    default:     return 'var(--accent-light)'
+  }
+}
+
+function BudgetCategoryRow({ row, currency }) {
+  const color = tierColor(row.tier)
+
+  // Bills (fixed, non-cardLinked) are a paid/pending fact, not a fillable
+  // quantity — a full-width bar next to Credit Cards' full-width "over"
+  // bar made "bill settled" and "spending maxed out" look like the same
+  // warning at a glance, with only the color telling them apart. A chip
+  // reads unambiguously without relying on color alone.
+  if (row.mode === 'bill') {
+    const chipLabel = row.tier === 'good'
+      ? 'Paid'
+      : row.tier === 'bad'
+        ? `${formatCurrencyInt(Math.abs(row.remaining), currency)} over`
+        : `${formatCurrencyInt(row.remaining, currency)} due`
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <CategoryIcon name={row.name} />
+        <span style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 600, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {row.name}
+        </span>
+        <span style={{ fontSize: 10.5, fontWeight: 700, color, background: tierBg(row.tier), padding: '3px 9px', borderRadius: 999, flexShrink: 0, whiteSpace: 'nowrap' }}>
+          {chipLabel}
+        </span>
+      </div>
+    )
+  }
+
+  // Cap mode (Credit Cards, rollover funds, plain categories) — "how full"
+  // is genuinely the right mental model here, so it keeps the bar.
+  // Remaining/over reads as "what do I do about this" even with no plan set
+  // yet (planned: 0 → remaining is just -actual, shown as "over" — honest,
+  // unlike a percentage which silently divides by zero into a fake 0%).
+  const label = row.remaining >= 0
+    ? `${formatCurrencyInt(row.remaining, currency)} left`
+    : `${formatCurrencyInt(Math.abs(row.remaining), currency)} over`
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <CategoryIcon name={row.name} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, gap: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {row.name}
+          </span>
+          <span style={{ fontSize: 11, fontWeight: 700, color, flexShrink: 0, whiteSpace: 'nowrap' }}>{label}</span>
+        </div>
+        <div style={{ height: 4, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden' }}>
+          <div style={{ height: '100%', width: `${row.barWidth}%`, borderRadius: 999, background: color }} />
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function buildCallout(sorted) {
@@ -111,12 +200,37 @@ export default function DashboardPage() {
     })
 
   const { budget } = useBudget()
-  const budgetItems         = budget?.items || []
+  const { groups: budgetGroups } = useBudgetGroups()
+  const cardGroup           = budgetGroups.find(g => g.cardLinked)
+  const derivedCardActual   = cardGroup ? summarizeCardSpend(cards, allCardTxns, new Date(), { excludeFlagged: true }).spent : 0
+  const budgetItems         = applyCardLinkedActual(budget?.items || [], budgetGroups, derivedCardActual, activeCurrency)
   const expenseItems        = budgetItems.filter(i => i.type === 'expense')
   const totalExpensePlanned = expenseItems.reduce((s, i) => s + (i.planned || 0), 0)
   const totalExpenseActual  = expenseItems.reduce((s, i) => s + (i.actual  || 0), 0)
   const budgetPct           = totalExpensePlanned > 0 ? Math.min(100, (totalExpenseActual / totalExpensePlanned) * 100) : 0
   const budgetRemaining     = totalExpensePlanned - totalExpenseActual
+  // budgetPct is clamped for bar width — this stays uncapped so "truly over
+  // budget" still tiers as bad instead of looking identical to "right at 100%".
+  const overallColor        = tierColor(capTier(totalExpensePlanned > 0 ? (totalExpenseActual / totalExpensePlanned) * 100 : 0))
+
+  // Compact grouped rows for the Home page budget cards (mobile + desktop) —
+  // icon, name, and a mini progress bar so status reads at a glance without
+  // opening the Budget page. The tier depends on what the group actually
+  // means: a spending cap (Credit Cards, plain categories, and rollover
+  // funds like Emergency — "actual" there is a withdrawal, so more spent is
+  // worse, same as a card limit) vs. a bill that's either paid or pending
+  // (fixed) — treating those two the same way made "overspent" look
+  // identical to "on track".
+  const budgetGroupRows = groupItems(budgetItems, budgetGroups).slice(0, 6).map(b => {
+    const t = groupTotals(b)
+    const pct = t.planned > 0 ? (t.actual / t.planned) * 100 : 0
+    const g = b.group
+    const isBill = g.fixed && !g.cardLinked
+    const tier = isBill
+      ? (pct > 110 ? 'bad' : pct >= 100 ? 'good' : 'warn')
+      : capTier(pct)
+    return { id: g.id, name: g.name, pct, barWidth: Math.min(pct, 100), tier, remaining: t.planned - t.actual, mode: isBill ? 'bill' : 'cap' }
+  })
 
   const { lendings: allLendings } = useLending()
   const lendings       = allLendings.filter(l => normCurrency(l.currency) === activeCurrency)
@@ -401,8 +515,14 @@ export default function DashboardPage() {
                   </div>
                   {cardSpend.limit > 0 && (
                     <>
+                      {/* Bar width is today's real spend (factual), but its
+                          color follows the month-end pace projection, not
+                          today's raw %  — otherwise a card at a "safe" 41%
+                          on day 12 can sit green while quietly on track to
+                          blow the limit by day 30, contradicting the red
+                          spend-trend arrow right above it. */}
                       <div style={{ height: 7, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', margin: '10px 0 6px' }}>
-                        <div style={{ height: '100%', width: `${Math.min(100, (cardSpend.spent / cardSpend.limit) * 100)}%`, borderRadius: 999, background: 'var(--brand-gradient)' }} />
+                        <div style={{ height: '100%', width: `${Math.min(100, (cardSpend.spent / cardSpend.limit) * 100)}%`, borderRadius: 999, background: tierColor(capTier((cardSpendPace / cardSpend.limit) * 100)) }} />
                       </div>
                       <p style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)', marginBottom: 8 }}>
                         {Math.round((cardSpend.spent / cardSpend.limit) * 100)}% of limit
@@ -421,20 +541,33 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Month budget */}
+        {/* Month budget — grouped categories at a glance */}
         <div className="md:hidden px-5 pb-3">
           <button onClick={() => navigate('/budget')} style={{ ...CARD, padding: '14px 16px', width: '100%', textAlign: 'left', cursor: 'pointer' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: budgetGroupRows.length > 0 ? 12 : 10 }}>
               <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-1)' }}>{format(today, 'MMMM')} budget</span>
-              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-3)' }}>{Math.round(budgetPct)}% used</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: budgetRemaining >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                  {formatCurrencyInt(Math.abs(budgetRemaining), activeCurrency)} {budgetRemaining >= 0 ? 'left' : 'over'}
+                </span>
+                <ChevronRight size={14} color="var(--text-3)" />
+              </span>
             </div>
-            <div style={{ height: 7, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', marginBottom: 10 }}>
-              <div style={{ height: '100%', width: `${budgetPct}%`, borderRadius: 999, background: 'var(--brand-gradient)' }} />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600, color: 'var(--text-3)' }}>
-              <span>{formatCurrencyInt(totalExpenseActual, activeCurrency)} spent</span>
-              <span>{formatCurrencyInt(totalExpensePlanned, activeCurrency)} planned</span>
-            </div>
+            {budgetGroupRows.length === 0 ? (
+              <>
+                <div style={{ height: 7, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', marginBottom: 10 }}>
+                  <div style={{ height: '100%', width: `${budgetPct}%`, borderRadius: 999, background: overallColor }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 600, color: 'var(--text-3)' }}>
+                  <span>{formatCurrencyInt(totalExpenseActual, activeCurrency)} spent</span>
+                  <span>{formatCurrencyInt(totalExpensePlanned, activeCurrency)} planned</span>
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {budgetGroupRows.map(row => <BudgetCategoryRow key={row.id} row={row} currency={activeCurrency} />)}
+              </div>
+            )}
           </button>
         </div>
 
@@ -649,7 +782,7 @@ export default function DashboardPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 22 }}>
               <div style={{
                 width: 100, height: 100, borderRadius: '50%', flexShrink: 0,
-                background: `conic-gradient(var(--accent) 0% ${budgetPct}%, var(--surface-2) ${budgetPct}% 100%)`,
+                background: `conic-gradient(${overallColor} 0% ${budgetPct}%, var(--surface-2) ${budgetPct}% 100%)`,
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
                 <div style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--surface)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
@@ -674,6 +807,11 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+            {budgetGroupRows.length > 0 && (
+              <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--rowline)', display: 'flex', flexDirection: 'column', gap: 13 }}>
+                {budgetGroupRows.map(row => <BudgetCategoryRow key={row.id} row={row} currency={activeCurrency} />)}
+              </div>
+            )}
           </div>
         </div>
 

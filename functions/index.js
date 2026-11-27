@@ -4,6 +4,7 @@ import https from 'node:https'
 import crypto from 'node:crypto'
 import { parseCardSms, resolveCardAmount } from './smsParser.js'
 import { parseBankSms, maskMatches, findPendingMatch } from './bankSmsParser.js'
+import { handleMcpHttp, approveAuthRequest } from './mcp.js'
 
 admin.initializeApp()
 
@@ -334,4 +335,20 @@ export const cardSmsWebhook = onRequest(async (req, res) => {
   }
 
   res.status(200).json({ ok: true, matched: !!cardDoc, amount, bank: bankResult })
+})
+
+
+// ── Claude connector ─────────────────────────────────────────────────────────
+// MCP server + its OAuth endpoints; reached through the Hosting rewrites in
+// firebase.json (/mcp, /mcp/**, /.well-known/**). See mcp.js.
+export const mcp = onRequest(handleMcpHttp)
+
+// The /connect-claude page calls this when the owner taps Allow. Only the
+// ALLOWED_EMAIL account may approve; unset means nobody can (fail closed).
+export const approveClaudeConnect = onCall(async ({ auth, data }) => {
+  const allowed = process.env.ALLOWED_EMAIL
+  if (!allowed || !auth?.token?.email_verified || auth.token.email !== allowed) {
+    throw new HttpsError('permission-denied', 'Only the app owner can connect Claude')
+  }
+  return approveAuthRequest(String(data?.req || ''))
 })
