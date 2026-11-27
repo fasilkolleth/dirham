@@ -940,7 +940,7 @@ function BudgetGroupsSection() {
                   {g.rollover && <span className="text-[10px] font-semibold text-[var(--success)] bg-[var(--success-bg)] px-1.5 py-0.5 rounded-full">Rolls over</span>}
                   {g.cardLinked && (
                     <span className="text-[10px] font-semibold text-[var(--accent-text)] bg-[var(--accent-light)] px-1.5 py-0.5 rounded-full">
-                      Auto from cards{g.monthlyLimit?.[activeCurrency] ? ` · ${formatCurrency(g.monthlyLimit[activeCurrency], activeCurrency)} limit` : ''}
+                      Card bills
                     </span>
                   )}
                 </div>
@@ -984,20 +984,10 @@ function BudgetGroupsSection() {
           <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
             <input type="checkbox" className="mt-0.5" checked={form.cardLinked} onChange={e => setForm(f => ({ ...f, cardLinked: e.target.checked }))} />
             <span>
-              Auto-fill from Credit Cards
-              <span className="block text-[var(--text-3)] mt-0.5">This category's spent amount comes from card purchases automatically — only one category can do this.</span>
+              Credit card bills
+              <span className="block text-[var(--text-3)] mt-0.5">Each line here can take its paid amount from a card's bill payments automatically (pick the card on the line). Only one category can do this.</span>
             </span>
           </label>
-          {form.cardLinked && (
-            <Input
-              label={`Monthly limit (${activeCurrency})`}
-              type="number"
-              value={form.monthlyLimit?.[activeCurrency] ?? ''}
-              onChange={e => setForm(f => ({ ...f, monthlyLimit: { ...(f.monthlyLimit || {}), [activeCurrency]: e.target.value } }))}
-              placeholder="e.g. 1100"
-              hint="What you're comparing card purchases against — not a budget line item, no need to re-enter it monthly."
-            />
-          )}
           <div className="flex gap-3">
             <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
             <Button onClick={handleSave} className="flex-1">Save</Button>

@@ -78,6 +78,132 @@ export const undoBudget = (items, { itemId, amount, created }) => {
   return { items: items.map((x) => (x.id === itemId ? item : x)), item, posted: item.postedAmount - prevPosted }
 }
 
+// Mirror of cardForItem / applyCardPayments in src/utils/budgetGroups.js:
+// a credit-card bill line shows that card's payments in the month as its
+// actual, unless one was typed by hand (manualActual).
+const GENERIC = new Set(['card', 'cards', 'credit', 'monthly', 'expenses', 'expense', 'bank', 'cashback',
+  'bill', 'bills', 'payment', 'payments', 'the', 'and', 'for', 'emi', 'emis', 'quick', 'cash'])
+const words = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GENERIC.has(w))
+export const cardForItem = (item, cards) => {
+  if (item.cardId !== undefined) return cards.find((c) => c.id === item.cardId) || null
+  const w = new Set(words(item.category))
+  const hits = cards.filter((c) => words(c.cardName).some((x) => w.has(x)))
+  return hits.length === 1 ? hits[0] : null
+}
+export const applyCardPayments = (items, groups, cards, txns, month) => {
+  const g = groups.find((x) => x.cardLinked)
+  if (!g) return items
+  return items.map((item) => {
+    if (item.groupId !== g.id || item.type !== 'expense') return item
+    const card = cardForItem(item, cards)
+    if (!card) return item
+    if (item.manualActual) return { ...item, cardName: card.cardName }
+    const actual = txns.filter((t) => t.cardId === card.id && t.type === 'payment' && String(t.date || '').slice(0, 7) === month)
+      .reduce((s, t) => s + (Number(t.amount) || 0), 0)
+    return { ...item, actual, cardName: card.cardName, autoActual: true }
+  })
+}
+
+// The line a spoken category means: exact name, else lines whose name
+// contains it (or is contained in it). The caller rejects several.
+export const findLine = (items, category) => {
+  const n = norm(category)
+  const exact = items.filter((i) => norm(i.category) === n)
+  if (exact.length) return exact
+  return items.filter((i) => norm(i.category).includes(n) || (norm(i.category).length >= 3 && n.includes(norm(i.category))))
+}
+
+// Pure: applies SET-style budget changes. `shown` = the same items as the
+// app displays them (card lines with their payment actual). Returns the new
+// items, every touched line's previous state (null = added) for undo, the
+// bank postings to make, and one line of text per change.
+export function changeBudget(items, { shown = items, groups = [], template = [], loadTemplate, changes = [], paidGroups = [], newId }) {
+  const out = items.map((i) => ({ ...i }))
+  const shownById = new Map(shown.map((i) => [i.id, i]))
+  const touched = new Map()
+  const lines = []
+  const cardGroupId = groups.find((g) => g.cardLinked)?.id
+  const isCardLine = (it) => !!shownById.get(it.id)?.cardName
+  const touch = (it) => { if (!touched.has(it.id)) touched.set(it.id, items.find((x) => x.id === it.id) || null) }
+  const setActual = (it, v) => {
+    touch(it)
+    it.actual = v
+    if (isCardLine(it) || (it.groupId === cardGroupId && it.cardId)) it.manualActual = true
+  }
+
+  if (loadTemplate) {
+    const have = new Set(out.map((i) => norm(i.category)))
+    const add = template.filter((t) => !have.has(norm(t.category)))
+    for (const t of add) {
+      const it = { ...t, id: newId(), actual: 0, postedAmount: 0 }
+      touched.set(it.id, null)
+      out.push(it)
+    }
+    lines.push(add.length ? `✓ Added ${add.length} line${add.length > 1 ? 's' : ''} from the template` : '✓ Every template line is already in this month')
+  }
+
+  for (const c of changes) {
+    const hits = findLine(out, c.category || '')
+    if (hits.length > 1) { lines.push(`✗ "${c.category}" matches several lines: ${hits.map((h) => h.category).join(', ')}`); continue }
+    let it = hits[0]
+    if (!it) {
+      if (c.planned == null && c.actual == null) { lines.push(`✗ No budget line called "${c.category}"`); continue }
+      it = { id: newId(), category: String(c.category).trim(), type: c.type === 'income' ? 'income' : 'expense', planned: 0, actual: 0, notes: 'Added via Claude', accountId: '', groupId: '', postedAmount: 0 }
+      touched.set(it.id, null)
+      out.push(it)
+    }
+    const said = []
+    if (c.planned != null) { touch(it); it.planned = Number(c.planned) || 0; said.push(`planned ${it.planned}`) }
+    if (c.actual != null) { setActual(it, Number(c.actual) || 0); said.push(`${it.type === 'income' ? 'received' : 'paid'} ${it.actual}`) }
+    else if (c.paid) { setActual(it, Number(it.planned) || 0); said.push(`${it.type === 'income' ? 'received' : 'paid'} ${it.actual} as planned`) }
+    lines.push(said.length ? `✓ ${it.category}: ${said.join(', ')}` : `✗ ${it.category}: nothing to change`)
+  }
+
+  for (const name of paidGroups) {
+    const gs = norm(name) === 'fixed' ? groups.filter((g) => g.fixed)
+      : groups.filter((g) => norm(g.name) === norm(name) || norm(g.name).includes(norm(name)))
+    if (!gs.length) { lines.push(`✗ No budget group called "${name}"`); continue }
+    const ids = new Set(gs.map((g) => g.id))
+    // Card lines still waiting for their payment SMS are left for the SMS.
+    const due = out.filter((it) => {
+      const sh = shownById.get(it.id) || it
+      return ids.has(it.groupId) && (Number(it.planned) || 0) > 0 && !(Number(sh.actual) || 0) && !sh.autoActual
+    })
+    for (const it of due) setActual(it, Number(it.planned) || 0)
+    lines.push(due.length
+      ? `✓ Marked paid as planned: ${due.map((it) => `${it.category} ${it.actual}`).join(', ')}`
+      : `✓ Nothing unpaid in ${gs.map((g) => g.name).join(', ')}`)
+  }
+
+  // Account-linked lines post their actual, as reconcileItemPosting does.
+  const posts = []
+  for (const [id, before] of touched) {
+    const it = out.find((x) => x.id === id)
+    if (!it) continue
+    const posted = it.accountId ? Number(it.actual) || 0 : 0
+    const delta = posted - (Number(before?.postedAmount) || 0)
+    it.postedAmount = posted
+    if (it.accountId && delta) posts.push({ accountId: it.accountId, delta: (it.type === 'income' ? 1 : -1) * delta, category: it.category, id })
+  }
+  return { items: out, touched: [...touched].map(([id, before]) => ({ id, before })), posts, lines }
+}
+
+// Pure: reverses changeBudget's touched lines on the current items, leaving
+// anything else edited in the app since alone.
+export function revertBudget(items, touched) {
+  let out = items.map((i) => ({ ...i }))
+  const posts = []
+  for (const { id, before } of touched) {
+    const cur = out.find((x) => x.id === id)
+    if (!cur) continue // deleted in the app: its posting was reversed there
+    const sign = cur.type === 'income' ? 1 : -1
+    const delta = (Number(before?.postedAmount) || 0) - (Number(cur.postedAmount) || 0)
+    if (cur.accountId && delta) posts.push({ accountId: cur.accountId, delta: sign * delta, category: cur.category, id })
+    out = before ? out.map((x) => (x.id === id ? before : x)) : out.filter((x) => x.id !== id)
+  }
+  return { items: out, posts }
+}
+
 // ── Firestore helpers ────────────────────────────────────────────────────────
 
 // Timestamps → ISO strings, raw SMS text dropped (noise for the model).
@@ -230,11 +356,44 @@ async function record({ entries }) {
       lines.push(`✗ ${e.kind} ${e.amount ?? ''} ${e.person || e.category || ''}: ${err.message}`)
     }
   }
-  if (ops.length) {
-    const stack = (await undoRef().get()).data()?.stack || []
-    // ponytail: last 20 messages are undoable; older ones are fixed in the app.
-    await undoRef().set({ stack: [...stack, { at: new Date().toISOString(), summary: lines.filter((l) => l.startsWith('✓')).map((l) => l.slice(2)).join('; '), ops }].slice(-20) })
+  await pushUndo(lines, ops)
+  return lines.join('\n')
+}
+
+async function pushUndo(lines, ops) {
+  if (!ops.length) return
+  const stack = (await undoRef().get()).data()?.stack || []
+  // ponytail: last 20 messages are undoable; older ones are fixed in the app.
+  await undoRef().set({ stack: [...stack, { at: new Date().toISOString(), summary: lines.filter((l) => l.startsWith('✓')).map((l) => l.slice(2)).join('; '), ops }].slice(-20) })
+}
+
+const groupsOf = async () => (await db().collection('config').doc('budget_groups').get()).data()?.groups || []
+const cardsOf = async (currency) => {
+  const [cards, txns] = await Promise.all([all('credit_cards'), all('credit_card_transactions')])
+  return { cards: cards.filter((c) => cur(c.currency) === currency), txns }
+}
+
+async function budget({ currency, month, load_template: loadTemplate, changes = [], paid_groups: paidGroups = [] }) {
+  const c = cur(currency)
+  const m = month || todayDubai().slice(0, 7)
+  if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('month must be YYYY-MM')
+  const docId = budgetDocId(m, c)
+  const ref = db().collection('budgets').doc(docId)
+  const [snap, groups, { cards, txns }, tmpl] = await Promise.all([
+    ref.get(), groupsOf(), cardsOf(c),
+    loadTemplate ? db().collection('config').doc(c === 'AED' ? 'budget_template' : `budget_template__${c}`).get() : null,
+  ])
+  const items = snap.data()?.items || []
+  const r = changeBudget(items, {
+    shown: applyCardPayments(items, groups, cards, txns, m), groups, template: tmpl?.data()?.items || [],
+    loadTemplate, changes, paidGroups, newId: () => crypto.randomUUID(),
+  })
+  if (r.touched.length) {
+    await ref.set({ items: r.items, ...(snap.exists ? {} : { month: m, createdAt: new Date().toISOString() }) }, { merge: true })
+    for (const p of r.posts) await adjust(p.accountId, p.delta, p.category, 'budget', p.id)
   }
+  const lines = r.lines.map((l) => (l.startsWith('✓') ? `${l} (${c} ${m})` : l))
+  await pushUndo(lines, r.touched.length ? [{ op: 'budgetEdit', docId, touched: r.touched }] : [])
   return lines.join('\n')
 }
 
@@ -258,6 +417,11 @@ async function undoOp(op) {
     await recomputeRepaid(loanRef)
     await adjust(op.accountId, -op.delta, 'Loan repayment reversed',
       op.kind === 'lending' ? 'lending_repayment' : 'borrow_repayment', op.loanId)
+  } else if (op.op === 'budgetEdit') {
+    const ref = db().collection('budgets').doc(op.docId)
+    const r = revertBudget((await ref.get()).data()?.items || [], op.touched)
+    await ref.set({ items: r.items }, { merge: true })
+    for (const p of r.posts) await adjust(p.accountId, p.delta, `${p.category} (undo)`, 'budget', p.id)
   } else if (op.op === 'budget') {
     const ref = db().collection('budgets').doc(op.docId)
     const r = undoBudget((await ref.get()).data()?.items || [], op)
@@ -284,14 +448,21 @@ async function undo() {
 async function snapshot() {
   const today = todayDubai()
   const month = today.slice(0, 7)
-  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr] = await Promise.all([
+  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr, groups, txns] = await Promise.all([
     all('bank_accounts'), all('credit_cards'), all('emi_tracker'), all('contacts'),
     openLoans('lending'), openLoans('borrowing'),
     db().collection('budgets').doc(budgetDocId(month, 'AED')).get(),
     db().collection('budgets').doc(budgetDocId(month, 'INR')).get(),
+    groupsOf(), all('credit_card_transactions'),
   ])
   const loan = (l) => ({ id: l.id, person: l.name, amount: l.amount, remaining: l.remaining, currency: cur(l.currency), date: l.date, dueDate: l.agreedDueDate || '' })
-  const budget = (snap) => (snap.data()?.items || []).map((i) => ({ category: i.category, type: i.type, planned: Number(i.planned) || 0, actual: Number(i.actual) || 0 }))
+  const groupName = new Map(groups.map((g) => [g.id, g.name]))
+  const budget = (snap, c) => applyCardPayments(snap.data()?.items || [], groups, cards.filter((k) => cur(k.currency) === c), txns, month)
+    .map((i) => ({
+      category: i.category, type: i.type, group: groupName.get(i.groupId) || 'Other',
+      planned: Number(i.planned) || 0, actual: Number(i.actual) || 0,
+      ...(i.autoActual ? { actualFrom: `${i.cardName} payments` } : {}),
+    }))
   return {
     today, month,
     accounts: accounts.map((a) => ({ id: a.id, bank: a.bankName, type: a.accountType, currency: cur(a.currency), balance: a.balance, last4: String(a.accountNumber || '').slice(-4) || null })),
@@ -300,7 +471,8 @@ async function snapshot() {
     people: contacts.map((c) => c.name),
     openLending: lending.map(loan),
     openBorrowing: borrowing.map(loan),
-    budget: { AED: budget(aed), INR: budget(inr) },
+    budgetGroups: groups.map((g) => ({ name: g.name, fixed: !!g.fixed })),
+    budget: { AED: budget(aed, 'AED'), INR: budget(inr, 'INR') },
   }
 }
 
@@ -328,12 +500,13 @@ const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are f
 - Call get_snapshot once at the start of a conversation to learn people, budget categories and accounts.
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
 - Budget conventions: Net = cash flow (income − expenses), Remaining = planned − actual, Budget Spent = expenses only.
+- Budget: record (expense/income) ADDS new spending to a line. To set a planned amount, correct an actual to an exact figure, mark lines "paid as planned", or start a month from the template, use budget. Credit-card bill lines (actualFrom in get_snapshot) fill from card payments by themselves.
 - "undo", "wrong", "cancel that" → call undo.`
 
 const TOOLS = [
   {
     name: 'get_snapshot',
-    description: 'Current state in one call: today, bank balances, credit cards, EMIs, known people, open lending/borrowing, and this month\'s budget items (AED and INR). Call once at the start of a conversation.',
+    description: 'Current state in one call: today, bank balances, credit cards, EMIs, known people, open lending/borrowing, budget groups, and this month\'s budget lines (AED and INR). Call once at the start of a conversation.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -383,14 +556,42 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: 'budget',
+    description: 'SET values in a month\'s budget (record is for ADDING new spending). Any combination in one call: load_template copies the recurring lines missing from the month; changes sets a line\'s planned and/or actual to an exact figure, or paid: true makes actual equal planned (a line that doesn\'t exist is created when planned/actual is given); paid_groups marks every unpaid line in those groups paid as planned ("fixed" = all fixed-bill groups). Setting a card bill line\'s actual overrides its card-payment figure. Do not ask to confirm; the user can say undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        currency: { type: 'string', enum: ['AED', 'INR'], description: 'Omit for AED' },
+        month: { type: 'string', description: 'YYYY-MM, omit for this month' },
+        load_template: { type: 'boolean' },
+        changes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              category: { type: 'string', description: 'Existing line name from get_snapshot (or a new one)' },
+              planned: { type: 'number' },
+              actual: { type: 'number' },
+              paid: { type: 'boolean', description: 'true = actual becomes the planned amount' },
+              type: { type: 'string', enum: ['expense', 'income'], description: 'Only for a new line' },
+            },
+            required: ['category'],
+          },
+        },
+        paid_groups: { type: 'array', items: { type: 'string' }, description: 'Group names, or "fixed"' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: 'undo',
-    description: 'Reverse the most recent record call (all its entries). Call again to go further back.',
+    description: 'Reverse the most recent record or budget call (all its entries). Call again to go further back.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
 ]
 
-const HANDLERS = { get_snapshot: snapshot, query, record, undo }
+const HANDLERS = { get_snapshot: snapshot, query, record, budget, undo }
 
 async function rpc(msg) {
   if (!msg || msg.id === undefined) return null // notification: nothing to answer

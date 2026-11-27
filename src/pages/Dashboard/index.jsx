@@ -20,7 +20,7 @@ import { summarizeCardSpend } from '@/utils/cardSpend'
 import { useEMI } from '@/hooks/useEMI'
 import { useBudget } from '@/hooks/useBudget'
 import { useBudgetGroups } from '@/hooks/useBudgetGroups'
-import { groupItems, groupTotals, applyCardLinkedActual } from '@/utils/budgetGroups'
+import { groupItems, groupTotals, applyCardPayments } from '@/utils/budgetGroups'
 import { useLending } from '@/hooks/useLending'
 import { useBorrowing } from '@/hooks/useBorrowing'
 import { useOwnedProperties, useRentedProperties } from '@/hooks/useProperties'
@@ -201,9 +201,7 @@ export default function DashboardPage() {
 
   const { budget } = useBudget()
   const { groups: budgetGroups } = useBudgetGroups()
-  const cardGroup           = budgetGroups.find(g => g.cardLinked)
-  const derivedCardActual   = cardGroup ? summarizeCardSpend(cards, allCardTxns, new Date(), { excludeFlagged: true }).spent : 0
-  const budgetItems         = applyCardLinkedActual(budget?.items || [], budgetGroups, derivedCardActual, activeCurrency)
+  const budgetItems         = applyCardPayments(budget?.items || [], budgetGroups, cards, allCardTxns, currentMonthKey())
   const expenseItems        = budgetItems.filter(i => i.type === 'expense')
   const totalExpensePlanned = expenseItems.reduce((s, i) => s + (i.planned || 0), 0)
   const totalExpenseActual  = expenseItems.reduce((s, i) => s + (i.actual  || 0), 0)

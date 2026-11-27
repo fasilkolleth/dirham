@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import {
   ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Pencil, Trash2, Check, X,
-  PiggyBank, Plus, StickyNote, AlertTriangle, Clock, Landmark, Search, ShoppingBag,
-  CheckCircle2, CreditCard as CreditCardIcon,
+  PiggyBank, Plus, StickyNote, AlertTriangle, Clock, Landmark, Search,
+  CheckCircle2, CheckCheck, CreditCard as CreditCardIcon,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
@@ -18,12 +18,11 @@ import { useBudget } from '@/hooks/useBudget'
 import { useBudgetGroups } from '@/hooks/useBudgetGroups'
 import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useCreditCards, useCardTransactions } from '@/hooks/useCreditCards'
-import { summarizeCardSpend } from '@/utils/cardSpend'
-import { groupItems, groupTotals, applyCardLinkedActual } from '@/utils/budgetGroups'
+import { groupItems, groupTotals, applyCardPayments, cardForItem, isUnpaid } from '@/utils/budgetGroups'
 import { useApp } from '@/context/AppContext'
 import { formatCurrencySmart as fmt } from '@/utils/currencyFormatter'
 import { normCurrency } from '@/utils/currencies'
-import { monthLabel, currentMonthKey, prevMonth, nextMonth, parseMonthKey } from '@/utils/dateHelpers'
+import { monthLabel, currentMonthKey, prevMonth, nextMonth } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
 import { AccountPicker } from '@/components/shared/AccountPicker'
@@ -59,22 +58,14 @@ export default function BudgetPage() {
   const { transactions: allCardTxns } = useCardTransactions()
   const cardGroup = groups.find(g => g.cardLinked)
   const cardsForCurrency = allCards.filter(c => normCurrency(c.currency) === cur)
-  const cardCurrencyIds = new Set(cardsForCurrency.map(c => c.id))
-  const monthDate = parseMonthKey(monthKey)
-  const cardTxnsThisMonth = cardGroup
-    ? allCardTxns
-        .filter(t => cardCurrencyIds.has(t.cardId) && t.type === 'purchase' && t.date &&
-          new Date(t.date).getFullYear() === monthDate.getFullYear() && new Date(t.date).getMonth() === monthDate.getMonth())
-        .sort((a, b) => new Date(b.date) - new Date(a.date))
-    : []
-  const derivedCardActual = cardGroup
-    ? summarizeCardSpend(cardsForCurrency, allCardTxns, monthDate, { excludeFlagged: true }).spent
-    : 0
 
-  // rawItems is what gets persisted; items is the display/aggregation view with
-  // the auto-fill group's actual overridden — see applyCardLinkedActual.
+  // rawItems is what gets persisted; items is the display/aggregation view
+  // with card-bill lines' actual filled from card payments — see applyCardPayments.
   const rawItems         = budget?.items || []
-  const items            = applyCardLinkedActual(rawItems, groups, derivedCardActual, cur)
+  const items            = applyCardPayments(rawItems, groups, cardsForCurrency, allCardTxns, monthKey)
+  // Latest items for a toast's Undo, which outlives the render it came from.
+  const rawRef = useRef(rawItems)
+  useEffect(() => { rawRef.current = rawItems })
   const income            = items.filter(i => i.type === 'income')
   const expenses           = items.filter(i => i.type === 'expense')
   const totalIncome       = income.reduce((s, i)  => s + Number(i.actual  || 0), 0)
@@ -94,7 +85,13 @@ export default function BudgetPage() {
   const openAdd  = () => { setForm(BLANK_ITEM); setEditingItem(null); setShowAdvanced(false); setShowForm(true) }
   const openAddToGroup = (groupId) => { setForm({ ...BLANK_ITEM, groupId }); setEditingItem(null); setShowAdvanced(false); setShowForm(true) }
   const openEdit = (item) => {
-    setForm({ ...item, planned: String(item.planned || ''), actual: String(item.actual || '') })
+    const card = isCardGroup(item.groupId) ? cardForItem(item, cardsForCurrency) : null
+    setForm({
+      ...item, planned: String(item.planned || ''),
+      cardId: card?.id || '',
+      // A card line's actual stays blank while it's filled from payments.
+      actual: card && !item.manualActual ? '' : String(item.actual || ''),
+    })
     setEditingItem(item.id)
     setShowAdvanced(!!item.accountId)
     setShowForm(true)
@@ -104,15 +101,23 @@ export default function BudgetPage() {
     if (!form.category.trim()) return toast.error('Enter a category name')
     setSaving(true)
     try {
+      const fields = { ...form, planned: Number(form.planned) || 0, actual: Number(form.actual) || 0 }
+      delete fields.cardName   // display-only (applyCardPayments), never stored
+      delete fields.autoActual
+      if (isCardGroup(form.groupId) && form.type === 'expense') {
+        // Card line: blank actual = fill from the card's payments.
+        fields.cardId = form.cardId || ''
+        fields.manualActual = !!form.cardId && String(form.actual).trim() !== ''
+        if (form.cardId) fields.accountId = '' // the payment SMS already moves the bank balance
+      } else {
+        delete fields.cardId
+        delete fields.manualActual
+      }
       let newItems
       if (editingItem) {
-        newItems = rawItems.map(i =>
-          i.id === editingItem
-            ? { ...i, ...form, planned: Number(form.planned) || 0, actual: Number(form.actual) || 0 }
-            : i
-        )
+        newItems = rawItems.map(i => i.id === editingItem ? { ...i, ...fields } : i)
       } else {
-        newItems = [...rawItems, { ...form, id: crypto.randomUUID(), planned: Number(form.planned) || 0, actual: Number(form.actual) || 0 }]
+        newItems = [...rawItems, { ...fields, id: crypto.randomUUID() }]
       }
       await saveMutation.mutateAsync({ items: newItems, month: monthKey })
       setShowForm(false)
@@ -126,20 +131,57 @@ export default function BudgetPage() {
     toast.success('Removed')
   }
 
+  const isCardGroup = (groupId) => !!cardGroup && groupId === cardGroup.id
+  const isCardLine = (itemId) => !!items.find(i => i.id === itemId)?.cardName
+
   const saveActual = async (itemId) => {
-    const newItems = rawItems.map(i => i.id === itemId ? { ...i, actual: Number(actualInput) || 0 } : i)
+    const typed = actualInput.trim()
+    const newItems = rawItems.map(i => {
+      if (i.id !== itemId) return i
+      // On a card line, clearing the box hands it back to the card's payments.
+      if (isCardLine(itemId)) return { ...i, actual: Number(typed) || 0, manualActual: typed !== '' }
+      return { ...i, actual: Number(typed) || 0 }
+    })
     await saveMutation.mutateAsync({ items: newItems, month: monthKey })
     setEditActual(null)
-    toast.success('Updated')
+    toast.success(isCardLine(itemId) && typed === '' ? 'Back to auto from card payments' : 'Updated')
   }
 
   const handleEditActual = (item) => {
-    if (cardGroup && item.groupId === cardGroup.id) {
-      toast('Auto-filled from card purchases — edit transactions on the Credit Cards page.', { icon: '🔒' })
-      return
-    }
     setEditActual(item.id)
-    setActualInput(String(item.actual || ''))
+    setActualInput(item.autoActual ? '' : String(item.actual || ''))
+  }
+
+  // ✓ = "it was exactly the planned amount": copies planned into actual for
+  // one line or a whole group in one tap, with Undo.
+  const markPaid = async (ids) => {
+    const set = new Set(ids)
+    const before = rawItems.filter(i => set.has(i.id)).map(i => ({ id: i.id, actual: i.actual, manualActual: i.manualActual }))
+    if (!before.length) return
+    const newItems = rawItems.map(i => set.has(i.id)
+      ? { ...i, actual: Number(i.planned) || 0, ...(isCardLine(i.id) ? { manualActual: true } : {}) }
+      : i)
+    await saveMutation.mutateAsync({ items: newItems, month: monthKey })
+    toast(t => (
+      <span className="flex items-center gap-3 text-sm">
+        {before.length === 1 ? 'Marked as paid' : `Marked ${before.length} as paid`}
+        <button
+          className="font-semibold text-[var(--accent-text)]"
+          onClick={async () => {
+            toast.dismiss(t.id)
+            const prev = new Map(before.map(b => [b.id, b]))
+            const restored = rawRef.current.map(i => {
+              const b = prev.get(i.id)
+              if (!b) return i
+              const next = { ...i, actual: b.actual, manualActual: b.manualActual }
+              if (b.manualActual === undefined) delete next.manualActual
+              return next
+            })
+            await saveMutation.mutateAsync({ items: restored, month: monthKey })
+          }}
+        >Undo</button>
+      </span>
+    ), { icon: '✓' })
   }
 
   const handleLoadTemplate = async () => {
@@ -185,7 +227,7 @@ export default function BudgetPage() {
     </button>
   )
 
-  const isCardLinkedItem = cardGroup && form.groupId === cardGroup.id
+  const isCardForm = isCardGroup(form.groupId) && form.type === 'expense' && cardsForCurrency.length > 0
 
   return (
     <Layout>
@@ -250,7 +292,7 @@ export default function BudgetPage() {
               <div className="md:col-span-3 space-y-4">
                 <GroupAccordion
                   items={items} groups={groups} carriedByGroupId={carriedByGroupId}
-                  currency={cur} cardTxnsThisMonth={cardTxnsThisMonth} cards={cardsForCurrency}
+                  currency={cur}
                   totalIncome={totalIncome} totalExpenses={totalExpenses} net={net}
                   onEdit={openEdit} onDelete={handleDelete} onAddToGroup={openAddToGroup}
                   editActual={editActual} actualInput={actualInput}
@@ -258,6 +300,7 @@ export default function BudgetPage() {
                   onEditActual={handleEditActual}
                   onSaveActual={saveActual}
                   onCancelActual={() => setEditActual(null)}
+                  onMarkPaid={markPaid}
                 />
                 {template?.items?.length > 0 && (
                   <button
@@ -272,7 +315,7 @@ export default function BudgetPage() {
               {/* ── Right: Summary panel ─────────────────────────── */}
               <div className="md:col-span-2">
                 <BudgetSummaryPanel
-                  items={items} currency={cur}
+                  items={items} groups={groups} currency={cur}
                   totalPlannedExp={totalPlannedExp} totalExpenses={totalExpenses}
                 />
               </div>
@@ -295,23 +338,31 @@ export default function BudgetPage() {
           {groups.length > 0 && (
             <Select label="Category group" value={form.groupId || ''} onChange={e => setForm(f => ({ ...f, groupId: e.target.value }))}>
               <option value="">— Other —</option>
-              {groups.filter(g => !g.cardLinked).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+              {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </Select>
+          )}
+          {isCardForm && (
+            <Select
+              label="Paid amount comes from"
+              value={form.cardId || ''}
+              onChange={e => setForm(f => ({ ...f, cardId: e.target.value }))}
+              hint={form.cardId ? "Actual = this card's bill payments this month. Type an actual below only to override it." : undefined}
+            >
+              <option value="">Typed by hand</option>
+              {cardsForCurrency.map(c => <option key={c.id} value={c.id}>{c.cardName} payments</option>)}
             </Select>
           )}
           <div className="grid grid-cols-2 gap-3">
             <Input label={`Planned (${cur})`} type="number" value={form.planned} onChange={e => setForm(f => ({ ...f, planned: e.target.value }))} placeholder="0" />
-            {isCardLinkedItem ? (
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-3)] uppercase tracking-wide mb-2">Actual ({cur})</label>
-                <div className="h-10 rounded-[var(--radius-md)] px-3 flex items-center bg-[var(--surface-2)] text-sm text-[var(--text-3)]">Auto from cards</div>
-              </div>
-            ) : (
-              <Input label={`Actual (${cur})`} type="number" value={form.actual} onChange={e => setForm(f => ({ ...f, actual: e.target.value }))} placeholder="0" />
-            )}
+            <Input
+              label={`Actual (${cur})`} type="number" value={form.actual}
+              onChange={e => setForm(f => ({ ...f, actual: e.target.value }))}
+              placeholder={isCardForm && form.cardId ? 'Auto' : '0'}
+            />
           </div>
           <Textarea label="Notes" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} placeholder="Optional — payment reference, due date reminder…" />
 
-          {accounts.length > 0 && (
+          {accounts.length > 0 && !(isCardForm && form.cardId) && (
             <div>
               <button
                 type="button"
@@ -402,7 +453,7 @@ function ItemProgress({ item }) {
 }
 
 /* ── One item row (desktop table / mobile card) ─────────────────────────── */
-function TableRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual, actualInput, setActualInput, onEditActual, onSaveActual, onCancelActual }) {
+function TableRow({ item, currency, onEdit, onDelete, editActual, actualInput, setActualInput, onEditActual, onSaveActual, onCancelActual, onMarkPaid }) {
   const isIncome = item.type === 'income'
   const r = remainingOf(item, currency)
   return (
@@ -416,6 +467,7 @@ function TableRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual
           <CategoryIcon name={item.category} type={item.type} />
           <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
           {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" title="Posts to a bank account" />}
+          {item.cardName && <CreditCardIcon size={11} className="text-[var(--accent-text)] shrink-0" title={item.autoActual ? `Actual = ${item.cardName} payments` : `Typed by hand (${item.cardName})`} />}
           {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
         </div>
         {item.notes && <p className="text-[11px] text-[var(--text-3)] mt-0.5 italic leading-snug truncate pl-8">{item.notes}</p>}
@@ -424,12 +476,10 @@ function TableRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual
       <span className="col-span-2 text-sm text-right text-[var(--text-2)]">{fmt(item.planned, currency)}</span>
 
       <div className="col-span-2 flex items-center justify-end gap-1.5">
-        {readOnlyActual ? (
-          <span className="text-sm font-medium text-[var(--text-1)]" title="Auto-filled from card purchases">{fmt(item.actual, currency)}</span>
-        ) : editActual === item.id ? (
+        {editActual === item.id ? (
           <>
             <input
-              type="number" value={actualInput}
+              type="number" value={actualInput} placeholder={item.cardName ? 'Auto' : ''}
               onChange={e => setActualInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }}
               className="h-7 w-20 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface)] text-[var(--text-1)] outline-none border border-[var(--accent)]"
@@ -439,12 +489,15 @@ function TableRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual
             <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={14} /></button>
           </>
         ) : (
-          <button
-            onClick={() => onEditActual(item)}
-            className="text-sm font-medium text-[var(--text-1)] hover:text-[var(--accent-text)] transition-colors"
-          >
-            {fmt(item.actual, currency)}
-          </button>
+          <>
+            {isUnpaid(item) && <PaidTick item={item} onMarkPaid={onMarkPaid} />}
+            <button
+              onClick={() => onEditActual(item)}
+              className="text-sm font-medium text-[var(--text-1)] hover:text-[var(--accent-text)] transition-colors"
+            >
+              {fmt(item.actual, currency)}
+            </button>
+          </>
         )}
       </div>
 
@@ -452,18 +505,16 @@ function TableRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual
 
       <div className="col-span-2 flex items-center gap-2">
         <div className="flex-1 min-w-0"><ItemProgress item={item} /></div>
-        {!item.autoGenerated && (
-          <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0 transition-opacity">
-            <button onClick={() => onEdit(item)} className="text-[var(--text-3)] hover:text-[var(--accent-text)] p-0.5 transition-colors"><Pencil size={12} /></button>
-            <button onClick={() => onDelete(item.id)} className="text-[var(--text-3)] hover:text-[var(--danger)] p-0.5 transition-colors"><Trash2 size={12} /></button>
-          </div>
-        )}
+        <div className="opacity-0 group-hover:opacity-100 flex gap-1 shrink-0 transition-opacity">
+          <button onClick={() => onEdit(item)} className="text-[var(--text-3)] hover:text-[var(--accent-text)] p-0.5 transition-colors"><Pencil size={12} /></button>
+          <button onClick={() => onDelete(item.id)} className="text-[var(--text-3)] hover:text-[var(--danger)] p-0.5 transition-colors"><Trash2 size={12} /></button>
+        </div>
       </div>
     </div>
   )
 }
 
-function MobileRow({ item, currency, readOnlyActual, onEdit, onDelete, editActual, actualInput, setActualInput, onEditActual, onSaveActual, onCancelActual }) {
+function MobileRow({ item, currency, onEdit, onDelete, editActual, actualInput, setActualInput, onEditActual, onSaveActual, onCancelActual, onMarkPaid }) {
   return (
     <div className={cn('px-4 py-3', item.type === 'income' && 'bg-[var(--success-bg)]')}>
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -472,34 +523,32 @@ function MobileRow({ item, currency, readOnlyActual, onEdit, onDelete, editActua
             <CategoryIcon name={item.category} type={item.type} />
             <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
             {item.accountId && <Landmark size={11} className="text-[var(--accent-text)] shrink-0" />}
+            {item.cardName && <CreditCardIcon size={11} className="text-[var(--accent-text)] shrink-0" />}
             {item.notes && <StickyNote size={11} className="text-[var(--warning)] shrink-0" />}
           </div>
+          {item.autoActual && <p className="text-[11px] text-[var(--text-3)] mt-0.5 leading-snug pl-8">Paid = {item.cardName} payments</p>}
           {item.notes && <p className="text-[11px] text-[var(--text-3)] italic mt-0.5 leading-snug pl-8">{item.notes}</p>}
         </div>
-        {!item.autoGenerated && (
-          <div className="flex items-center gap-2 shrink-0">
-            <button onClick={() => onEdit(item)} className="text-[var(--text-2)] p-0.5"><Pencil size={14} /></button>
-            <button onClick={() => onDelete(item.id)} className="text-[var(--danger)] p-0.5"><Trash2 size={14} /></button>
-          </div>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <button onClick={() => onEdit(item)} className="text-[var(--text-2)] p-0.5"><Pencil size={14} /></button>
+          <button onClick={() => onDelete(item.id)} className="text-[var(--danger)] p-0.5"><Trash2 size={14} /></button>
+        </div>
       </div>
       <div className="flex items-center justify-between gap-2 mb-2">
-        {readOnlyActual ? (
-          <span className="text-sm">
-            <span className="font-medium text-[var(--text-1)]">{fmt(item.actual, currency)}</span>
-            <span className="text-xs text-[var(--text-2)]"> / {fmt(item.planned, currency)}</span>
-          </span>
-        ) : editActual === item.id ? (
+        {editActual === item.id ? (
           <div className="flex items-center gap-1.5 flex-1">
-            <input type="number" value={actualInput} onChange={e => setActualInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }} className="h-7 flex-1 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface-2)] text-[var(--text-1)] outline-none border border-[var(--accent)]" autoFocus />
+            <input type="number" value={actualInput} placeholder={item.cardName ? 'Auto' : ''} onChange={e => setActualInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onSaveActual(item.id); if (e.key === 'Escape') onCancelActual() }} className="h-7 flex-1 rounded-[var(--radius-md)] px-2 text-sm bg-[var(--surface-2)] text-[var(--text-1)] outline-none border border-[var(--accent)]" autoFocus />
             <button onClick={() => onSaveActual(item.id)} className="text-[var(--success)]"><Check size={15} /></button>
             <button onClick={onCancelActual} className="text-[var(--danger)]"><X size={15} /></button>
           </div>
         ) : (
-          <button onClick={() => onEditActual(item)} className="text-left">
-            <span className="text-sm font-medium text-[var(--text-1)]">{fmt(item.actual, currency)}</span>
-            <span className="text-xs text-[var(--text-2)]"> / {fmt(item.planned, currency)}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => onEditActual(item)} className="text-left">
+              <span className="text-sm font-medium text-[var(--text-1)]">{fmt(item.actual, currency)}</span>
+              <span className="text-xs text-[var(--text-2)]"> / {fmt(item.planned, currency)}</span>
+            </button>
+            {isUnpaid(item) && <PaidTick item={item} onMarkPaid={onMarkPaid} />}
+          </div>
         )}
         <ItemProgress item={item} />
       </div>
@@ -507,74 +556,27 @@ function MobileRow({ item, currency, readOnlyActual, onEdit, onDelete, editActua
   )
 }
 
-/* ── This month's card purchases (inside the auto-fill group) ───────────── */
-// Per-card breakdown for the cardLinked group — each card is its own
-// sub-row (this month's total), expandable to that card's transactions.
-// Replaces a single merged list that didn't say which card a purchase
-// came from once there's more than one.
-function CardBreakdownList({ cards, txns, currency }) {
-  const [expandedCardId, setExpandedCardId] = useState(null)
-
-  if (cards.length === 0) {
-    return <p className="text-xs text-[var(--text-3)] text-center py-4 px-5">No credit cards yet.</p>
-  }
-
+/* ── One-tap "paid as planned" ───────────────────────────────────────────── */
+function PaidTick({ item, onMarkPaid }) {
+  const income = item.type === 'income'
   return (
-    <div className="divide-y divide-[var(--border)]">
-      {cards.map(card => {
-        const cardTxns = txns.filter(t => t.cardId === card.id).sort((a, b) => new Date(b.date) - new Date(a.date))
-        const total = cardTxns.reduce((s, t) => s + (t.excludeFromBudget ? 0 : (Number(t.amount) || 0)), 0)
-        const expanded = expandedCardId === card.id
-        return (
-          <div key={card.id}>
-            <button
-              onClick={() => setExpandedCardId(id => id === card.id ? null : card.id)}
-              className="w-full flex items-center gap-2.5 px-5 py-2.5 text-left hover:bg-[var(--surface-2)] transition-colors"
-            >
-              <CreditCardIcon size={13} className="text-[var(--text-3)] shrink-0" />
-              <span className="flex-1 min-w-0 text-xs font-medium text-[var(--text-1)] truncate">
-                {card.cardName}{card.last4 && ` •••• ${card.last4}`}
-              </span>
-              <span className="shrink-0 text-xs font-semibold text-[var(--text-1)] tabular-nums">{fmt(total, currency)}</span>
-              {expanded ? <ChevronUp size={12} className="text-[var(--text-3)] shrink-0" /> : <ChevronDown size={12} className="text-[var(--text-3)] shrink-0" />}
-            </button>
-
-            {expanded && (
-              cardTxns.length === 0 ? (
-                <p className="text-xs text-[var(--text-3)] text-center py-3 px-5 bg-[var(--surface-2)]">No purchases yet this month.</p>
-              ) : (
-                <div className="divide-y divide-[var(--border)] bg-[var(--surface-2)]">
-                  {cardTxns.map(t => (
-                    <div key={t.id} className={cn('flex items-center gap-2.5 pl-9 pr-5 py-2', t.excludeFromBudget && 'opacity-60')}>
-                      <ShoppingBag size={12} className="text-[var(--text-3)] shrink-0" />
-                      <span className="flex-1 min-w-0 text-xs font-medium text-[var(--text-1)] truncate">{t.merchant || 'Purchase'}</span>
-                      {t.excludeFromBudget ? (
-                        <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-[var(--text-3)] bg-[var(--surface-3)] px-1.5 py-0.5 rounded-full">Excluded</span>
-                      ) : (
-                        <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-[var(--accent-text)] bg-[var(--accent-light)] px-1.5 py-0.5 rounded-full">Auto</span>
-                      )}
-                      <span className={cn('shrink-0 text-xs font-semibold tabular-nums', t.excludeFromBudget ? 'text-[var(--text-3)] line-through' : 'text-[var(--text-1)]')}>
-                        {fmt(t.amount, currency)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )
-            )}
-          </div>
-        )
-      })}
-    </div>
+    <button
+      onClick={() => onMarkPaid([item.id])}
+      title={income ? 'Received as planned' : 'Paid as planned'}
+      className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold text-[var(--success)] bg-[var(--success-bg)] hover:brightness-95 active:scale-95 transition-all shrink-0"
+    >
+      <Check size={11} strokeWidth={3} />{income ? 'Received' : 'Paid'}
+    </button>
   )
 }
 
 /* ── Grouped ledger: collapsible category cards ──────────────────────────── */
 function GroupAccordion({
-  items, groups, carriedByGroupId, currency, cardTxnsThisMonth, cards,
+  items, groups, carriedByGroupId, currency,
   totalIncome, totalExpenses, net,
   onEdit, onDelete, onAddToGroup,
   editActual, actualInput, setActualInput,
-  onEditActual, onSaveActual, onCancelActual,
+  onEditActual, onSaveActual, onCancelActual, onMarkPaid,
 }) {
   const [query, setQuery] = useState('')
   const [expandedId, setExpandedId] = useState(null)
@@ -666,22 +668,15 @@ function GroupAccordion({
 
                 {expanded && (
                   <div className="border-t border-[var(--border)]">
-                    {bucket.group.cardLinked && <CardBreakdownList cards={cards} txns={cardTxnsThisMonth} currency={currency} />}
-
-                    {/* The cardLinked group's own auto-generated item is a
-                        display placeholder, not a real one to edit — its
-                        numbers already show in the header row above and the
-                        per-card breakdown, so it's excluded here to avoid a
-                        redundant third copy. */}
                     {(() => {
-                      const rowItems = bucket.items.filter(item => !item.autoGenerated)
+                      const rowItems = bucket.items
                       return rowItems.length > 0 && (
                         <>
                           <div className="hidden md:block">
                             {rowItems.map(item => (
                               <TableRow
-                                key={item.id} item={item} currency={currency} readOnlyActual={!!bucket.group.cardLinked}
-                                onEdit={onEdit} onDelete={onDelete}
+                                key={item.id} item={item} currency={currency}
+                                onEdit={onEdit} onDelete={onDelete} onMarkPaid={onMarkPaid}
                                 editActual={editActual} actualInput={actualInput} setActualInput={setActualInput}
                                 onEditActual={onEditActual} onSaveActual={onSaveActual} onCancelActual={onCancelActual}
                               />
@@ -690,8 +685,8 @@ function GroupAccordion({
                           <div className="md:hidden divide-y divide-[var(--border)]">
                             {rowItems.map(item => (
                               <MobileRow
-                                key={item.id} item={item} currency={currency} readOnlyActual={!!bucket.group.cardLinked}
-                                onEdit={onEdit} onDelete={onDelete}
+                                key={item.id} item={item} currency={currency}
+                                onEdit={onEdit} onDelete={onDelete} onMarkPaid={onMarkPaid}
                                 editActual={editActual} actualInput={actualInput} setActualInput={setActualInput}
                                 onEditActual={onEditActual} onSaveActual={onSaveActual} onCancelActual={onCancelActual}
                               />
@@ -701,10 +696,21 @@ function GroupAccordion({
                       )
                     })()}
 
-                    {/* Credit Cards' planned/actual are both automatic now
-                        (limit from Settings, spend from card purchases) —
-                        no manual item needed, so no add button here. */}
-                    {bucket.group.id !== 'other' && !bucket.group.cardLinked && (
+                    {/* Mark every unpaid line paid as planned. Card lines still
+                        waiting for their payment SMS are left for the SMS. */}
+                    {(() => {
+                      const unpaid = bucket.items.filter(i => isUnpaid(i) && !i.autoActual)
+                      return unpaid.length > 1 && (
+                        <button
+                          onClick={() => onMarkPaid(unpaid.map(i => i.id))}
+                          className="w-full flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-[var(--success)] hover:bg-[var(--surface-2)] transition-colors border-b border-[var(--border)]"
+                        >
+                          <CheckCheck size={13} /> Mark all {unpaid.length} paid as planned
+                        </button>
+                      )
+                    })()}
+
+                    {bucket.group.id !== 'other' && (
                       <button
                         onClick={() => onAddToGroup(bucket.group.id)}
                         className="w-full flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--surface-2)] transition-colors"
@@ -726,11 +732,11 @@ function GroupAccordion({
 }
 
 /* ── Remaining to Pay ───────────────────────────────────────────────────── */
-// "Unpaid" only makes sense for actual bills — a cardLinked group's unspent
-// balance is headroom, not a debt, and a rollover group's unspent balance is
-// savings, not something owed, so both are excluded here.
+// "Unpaid" only makes sense for actual bills — a rollover group's unspent
+// balance is savings, not something owed, so it's excluded here. Card-bill
+// lines count: planned statement not yet paid is a real due.
 function RemainingToPay({ items, groups, currency, className }) {
-  const excludedGroupIds = new Set((groups || []).filter(g => g.cardLinked || g.rollover).map(g => g.id))
+  const excludedGroupIds = new Set((groups || []).filter(g => g.rollover).map(g => g.id))
   const pending = items
     .filter(i => i.type === 'expense' && !excludedGroupIds.has(i.groupId) && Number(i.planned) - Number(i.actual) > 0)
     .map(i => ({ ...i, remaining: Number(i.planned) - Number(i.actual) }))
@@ -782,7 +788,7 @@ function RemainingToPay({ items, groups, currency, className }) {
 }
 
 /* ── Budget Summary Panel (right column on desktop) ────────────────────── */
-function BudgetSummaryPanel({ items, currency, totalPlannedExp, totalExpenses }) {
+function BudgetSummaryPanel({ items, groups, currency, totalPlannedExp, totalExpenses }) {
   const spentPct  = totalPlannedExp > 0 ? Math.min(999, Math.round((totalExpenses / totalPlannedExp) * 100)) : 0
   const isOver    = spentPct > 100
   const barColor  = isOver
@@ -797,7 +803,7 @@ function BudgetSummaryPanel({ items, currency, totalPlannedExp, totalExpenses })
 
   return (
     <div className="space-y-4">
-      <RemainingToPay items={items} currency={currency} className="hidden md:block" />
+      <RemainingToPay items={items} groups={groups} currency={currency} className="hidden md:block" />
 
       {/* Budget Utilization */}
       <div style={{ ...CARD, overflow: 'hidden' }}>

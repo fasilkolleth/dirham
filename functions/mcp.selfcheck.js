@@ -1,6 +1,6 @@
 // Runnable self-check: `node mcp.selfcheck.js`
 import assert from 'node:assert'
-import { pkceOk, cur, budgetDocId, todayDubai, matchName, addToBudget, undoBudget } from './mcp.js'
+import { pkceOk, cur, budgetDocId, todayDubai, matchName, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments } from './mcp.js'
 
 // PKCE: challenge cross-checked with `openssl dgst -sha256 -binary | base64url`.
 assert.ok(pkceOk('dBjftJeZ4CVP-mJ0kq0ZQfGr4qWxq8l79Dg6S-7TZJ0', 'GdQx9Xjv2YxrT0OjJnGxcum_Rf_pP7iZpmimhEHn_Ko'))
@@ -55,5 +55,68 @@ assert.strictEqual(r.posted, 5000)
 u = undoBudget(r.items, { itemId: 'r', amount: 5000, created: true })
 assert.strictEqual(u.posted, -5000)
 assert.strictEqual(u.items.length, 0)
+
+// ── budget tool: SET planned/actual, paid as planned, template, undo ─────────
+{
+  const groups = [
+    { id: 'cc', name: 'Credit Cards', cardLinked: true },
+    { id: 'wm', name: 'Wifi & Mobile', fixed: true },
+    { id: 'ln', name: 'Loans', fixed: true },
+  ]
+  const cards = [{ id: 'fab', cardName: 'FAB Cashback Card' }]
+  const items = [
+    { id: 'w', category: 'Wifi Share', type: 'expense', groupId: 'wm', planned: 100, actual: 0 },
+    { id: 'd', category: 'Du Postpaid Bill', type: 'expense', groupId: 'wm', planned: 225, actual: 0 },
+    { id: 'car', category: 'Car Loan - Dubai Islamic Bank', type: 'expense', groupId: 'ln', planned: 790, actual: 0, accountId: 'dib', postedAmount: 0 },
+    { id: 'f', category: 'Monthly Expenses - FAB', type: 'expense', groupId: 'cc', planned: 1000, actual: 0 },
+    { id: 'x', category: 'Monthly Transfer to India', type: 'expense', groupId: '', planned: 1295, actual: 0 },
+  ]
+  let n = 0
+  const newId = () => `new${++n}`
+  const shown = applyCardPayments(items, groups, cards, [], '2026-11')
+
+  assert.deepEqual(findLine(items, 'wifi').map((i) => i.id), ['w'])
+  assert.deepEqual(findLine(items, 'monthly').length, 2) // ambiguous
+
+  // "all fixed bills paid as planned": Wifi, Du and the car loan; the FAB card line waits for its SMS.
+  let r = changeBudget(items, { shown, groups, paidGroups: ['fixed'], newId })
+  assert.deepEqual(r.items.map((i) => i.actual), [100, 225, 790, 0, 0])
+  assert.deepEqual(r.posts, [{ accountId: 'dib', delta: -790, category: 'Car Loan - Dubai Islamic Bank', id: 'car' }])
+  assert.equal(r.items[2].postedAmount, 790)
+  assert.equal(r.touched.length, 3)
+
+  // Set planned + exact actual; "paid" on a card line overrides its payment figure.
+  r = changeBudget(items, { shown, groups, newId, changes: [
+    { category: 'Transfer to India', planned: 1000, actual: 900 },
+    { category: 'monthly expenses - fab', paid: true },
+    { category: 'monthly', paid: true },             // ambiguous → refused
+    { category: 'Gym', planned: 150 },                // new line
+  ] })
+  assert.equal(r.items[4].planned, 1000)
+  assert.equal(r.items[4].actual, 900)
+  assert.equal(r.items[3].actual, 1000)
+  assert.equal(r.items[3].manualActual, true)
+  assert.equal(r.items[4].manualActual, undefined)
+  assert.ok(r.lines[2].startsWith('✗'))
+  assert.equal(r.items.at(-1).category, 'Gym')
+  assert.deepEqual(r.touched.find((t) => t.id === 'new1'), { id: 'new1', before: null })
+
+  // Template: only missing categories, actual 0.
+  r = changeBudget(items, { groups, newId, loadTemplate: true, template: [
+    { id: 't1', category: 'wifi share', planned: 100 }, { id: 't2', category: 'Emergency Fund', planned: 1000 }] })
+  assert.equal(r.items.length, 6)
+  assert.equal(r.items[5].category, 'Emergency Fund')
+  assert.equal(r.items[5].actual, 0)
+
+  // Undo restores only the touched lines and reverses the posting; a line
+  // edited in the app meanwhile (Du) keeps the app's value... unless touched.
+  const done = changeBudget(items, { shown, groups, paidGroups: ['Loans'], changes: [{ category: 'Gym', planned: 150 }], newId })
+  const appEdited = done.items.map((i) => (i.id === 'x' ? { ...i, actual: 50 } : i))
+  const back = revertBudget(appEdited, done.touched)
+  assert.equal(back.items.find((i) => i.id === 'car').actual, 0)
+  assert.equal(back.items.find((i) => i.id === 'x').actual, 50)
+  assert.equal(back.items.some((i) => i.category === 'Gym'), false)
+  assert.deepEqual(back.posts, [{ accountId: 'dib', delta: 790, category: 'Car Loan - Dubai Islamic Bank', id: 'car' }])
+}
 
 console.log('mcp self-check passed')
