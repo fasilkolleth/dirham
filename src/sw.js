@@ -16,7 +16,7 @@ cleanupOutdatedCaches()
 
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-    denylist: [/^\/__/, /^\/mcp(\/|$)/, /^\/\.well-known\//],
+    denylist: [/^\/__/, /^\/mcp(\/|$)/, /^\/dues$/, /^\/\.well-known\//],
   })
 )
 

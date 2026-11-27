@@ -71,6 +71,13 @@
         }
       },
       {
+        "source": "/dues",
+        "function": {
+          "functionId": "dues",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

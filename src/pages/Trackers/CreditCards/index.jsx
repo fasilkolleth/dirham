@@ -18,7 +18,7 @@ import { formatDate, toDateInput, formatMonthKey } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
 
-const BLANK_CARD = { cardName: '', last4: '', creditLimit: '', availableBalance: '' }
+const BLANK_CARD = { cardName: '', last4: '', creditLimit: '', availableBalance: '', paymentDueDay: '' }
 const blankTxn = () => ({ type: 'purchase', amount: '', merchant: '', date: toDateInput(new Date()), affectsBalance: true, excludeFromBudget: false })
 
 const isThisMonth = (iso) => {
@@ -66,6 +66,7 @@ export default function CreditCardsPage() {
     setForm({
       cardName: c.cardName || '', last4: c.last4 || '', creditLimit: String(c.creditLimit || ''),
       availableBalance: String(c.availableBalance ?? c.creditLimit ?? ''), currency: normCurrency(c.currency),
+      paymentDueDay: c.paymentDueDay ? String(c.paymentDueDay) : '',
     })
     setEditId(c.id)
     setShowForm(true)
@@ -74,6 +75,8 @@ export default function CreditCardsPage() {
   const handleSave = async () => {
     if (!form.cardName.trim()) return toast.error('Enter a card name')
     if (!/^\d{4}$/.test(form.last4)) return toast.error('Enter the last 4 digits')
+    const dueDay = form.paymentDueDay === '' ? null : Number(form.paymentDueDay)
+    if (dueDay !== null && !(Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 31)) return toast.error('Due day must be 1–31')
     setSaving(true)
     try {
       const creditLimit = Number(form.creditLimit) || 0
@@ -83,6 +86,7 @@ export default function CreditCardsPage() {
       const data = {
         cardName: form.cardName.trim(), last4: form.last4, creditLimit, availableBalance,
         currency: normCurrency(form.currency || activeCurrency),
+        paymentDueDay: dueDay,
       }
       if (editId) await updateMutation.mutateAsync({ id: editId, data })
       else await addMutation.mutateAsync(data)
@@ -185,6 +189,13 @@ export default function CreditCardsPage() {
             onChange={e => setForm(f => ({ ...f, availableBalance: e.target.value }))}
             placeholder={form.creditLimit || '0'}
             hint="Leave blank on a brand-new card to assume the full limit is available. Fill in if the card already has spend on it."
+          />
+          <Input
+            label="Payment Due Day (optional)"
+            type="number" min="1" max="31" inputMode="numeric" value={form.paymentDueDay}
+            onChange={e => setForm(f => ({ ...f, paymentDueDay: e.target.value.replace(/\D/g, '').slice(0, 2) }))}
+            placeholder="e.g. 23"
+            hint="Day of the month the bill must be paid. Used for your due reminders."
           />
           <div className="flex gap-3">
             <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
