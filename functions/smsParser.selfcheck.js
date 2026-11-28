@@ -1,6 +1,6 @@
 // Runnable self-check: `node smsParser.selfcheck.js`
 import assert from 'node:assert'
-import { parseCardSms } from './smsParser.js'
+import { parseCardSms, parseCardNotice, cardNoticeUpdate } from './smsParser.js'
 
 const todayISO = () => new Date().toISOString().slice(0, 10)
 
@@ -63,5 +63,17 @@ assert.deepStrictEqual(enbdBillPayment, {
 // ENBD savings/current account SMS (no "Credit Card ending") must never match.
 assert.strictEqual(parseCardSms('AED 5,000.00 has been credited to your account 101XXX29XXX02.'), null)
 assert.strictEqual(parseCardSms('random unrelated text'), null)
+
+// Bills and limit notices (not transactions).
+const fab = parseCardNotice('Dear Customer, the payment due date of your FAB Credit Card ending with 7208 is 26-11-2026. The total amount due is AED 1,440.07 and the Minimum due amount is AED 100.00. Please ignore the message, if already paid.')
+assert.deepStrictEqual(fab, { kind: 'statement', last4: '7208', dueDate: '2026-11-26', amount: 1440.07, minDue: 100 })
+const enbd = parseCardNotice('Payment for Emirates NBD card ending 7159 is due on 27/11/26 and will be deducted from your bank account per your standing instruction. Please ensure the account is funded. Total Amt Due AED 2612.91, Min Amt Due AED 130.65.')
+assert.deepStrictEqual(enbd, { kind: 'statement', last4: '7159', dueDate: '2026-11-27', amount: 2612.91, minDue: 130.65 })
+assert.deepStrictEqual(parseCardNotice('Payment of AED 765.00 towards your Credit Card ending 7159 on 27/11/2026 was received through Online / Mobile Banking. Your available limit is AED 4,267.28.'),
+  { kind: 'limit', last4: '7159', availableBalance: 4267.28 })
+assert.strictEqual(parseCardNotice('Purchase of AED 10.00 with Debit Card ending 3582 at Digital Dubai, Dubai. Avl Balance is AED 4,921.96.'), null)
+assert.strictEqual(parseCardSms('Payment for Emirates NBD card ending 7159 is due on 27/11/26 and will be deducted. Total Amt Due AED 2612.91, Min Amt Due AED 130.65.'), null)
+assert.deepStrictEqual(cardNoticeUpdate(fab, {}), { dueAmount: 1440.07, dueAmountMonth: '2026-11', dueDate: '2026-11-26', minDue: 100, dueFromSms: true, paymentDueDay: 26 })
+assert.strictEqual(cardNoticeUpdate(fab, { paymentDueDay: 25 }).paymentDueDay, undefined) // never overwrites the user's
 
 console.log('smsParser: all checks passed')

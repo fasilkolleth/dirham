@@ -6,6 +6,7 @@ import {
   deleteBankTransaction, updateBankTransaction, relinkBankTransaction, dismissBankTransaction,
   addBudgetItemFromTransaction, linkTransactionToLoan, createLoanFromTransaction, confirmLoanDisbursement,
   resolveUnrecognizedSms, recordManualBankTransaction, addBankTransactionFromSms,
+  fileTxnInBudget, unfileTxn,
 } from '@/services/firestore'
 
 // Every bank SMS the webhook has parsed, newest first. Mirrors
@@ -46,8 +47,10 @@ export function useBankTransactions() {
     mutationFn: ({ txn, kind, loanId }) => confirmLoanDisbursement(txn, kind, loanId),
   })
   const addFromSmsMutation = useMutation({ mutationFn: addBankTransactionFromSms })
+  const fileMutation = useMutation({ mutationFn: ({ txn, ...opts }) => fileTxnInBudget(txn, opts) })
+  const unfileMutation = useMutation({ mutationFn: unfileTxn })
 
-  return { transactions, isLoading, deleteMutation, updateMutation, relinkMutation, dismissMutation, addToBudgetMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, addFromSmsMutation }
+  return { transactions, isLoading, deleteMutation, updateMutation, relinkMutation, dismissMutation, addToBudgetMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, addFromSmsMutation, fileMutation, unfileMutation }
 }
 
 // Postings the app made (budget, cheques, lending) that no bank SMS has

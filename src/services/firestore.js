@@ -1,11 +1,12 @@
 import {
   collection, collectionGroup, doc, getDoc, getDocs, setDoc, addDoc,
   updateDoc, deleteDoc, query, orderBy, where, onSnapshot,
-  serverTimestamp, increment
+  serverTimestamp, increment, deleteField, writeBatch
 } from 'firebase/firestore'
 import { db } from './firebase'
 import { maskMatches, findPendingMatch } from '@sms/bankSmsParser.js'
 import { resolveCardAmount } from '@sms/smsParser.js'
+import { addSmsToBudget, removeSmsFromBudget, makeRule } from '@sms/smsMatch.js'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const col = (path) => collection(db, path)
@@ -64,6 +65,14 @@ export const updateBankTransaction = (id, data) => updateDoc(ref('bank_transacti
 export const relinkBankTransaction = (id, historyId) =>
   updateDoc(ref('bank_transactions', id), { matchedHistoryId: historyId, matchConfidence: 'manual' })
 export const dismissBankTransaction = (id) => updateDoc(ref('bank_transactions', id), { dismissed: true })
+
+// Sets one flag on many rows at once: bulk Dismiss/Clear, and its Undo.
+// ponytail: one batch, max 500 rows; chunk it if a list ever gets that long.
+export const setFlagOn = (collName, ids, field, value) => {
+  const b = writeBatch(db)
+  ids.forEach(id => b.update(ref(collName, id), { [field]: value }))
+  return b.commit()
+}
 
 // ── Unrecognized SMS (safety net for messages neither parser understood) ─────
 export const listUnrecognizedSms = () => getDocs(query(col('unrecognized_sms'), orderBy('createdAt', 'desc')))
@@ -202,6 +211,57 @@ export const confirmLoanDisbursement = async (txn, kind, loanId) => {
 // re-posting to the account — the balance already reflects it (it came from the
 // bank), so this is purely a label. monthKey/currency pick the same doc useBudget
 // would; item.postedAmount = item.actual marks it pre-reconciled.
+// Files a bank SMS amount into a budget line (adding to a line of that name,
+// or a new one) and, with `remember`, saves the pattern so the webhook files
+// the same kind of payment on its own next time (functions/smsMatch.js).
+// counted = the line already holds this money (ticked by hand): add nothing,
+// just learn the rule. Filed with amount 0, so unfileTxn's Undo still works.
+export const fileTxnInBudget = async (txn, { docId, category, remember, counted = false }) => {
+  const budgetDoc = doc(db, 'budgets', docId)
+  const snap = await getDoc(budgetDoc)
+  const items = snap.exists() ? (snap.data().items || []) : []
+  const type = txn.direction === 'credit' ? 'income' : 'expense'
+  const amount = counted ? 0 : txn.amount
+  const r = addSmsToBudget(items, { category: category.trim(), type, amount, newId: crypto.randomUUID() })
+  if (!counted) await setDoc(budgetDoc, { items: r.items }, { merge: true })
+  let ruleId = null
+  if (remember) {
+    const rule = makeRule(txn, r.item.category)
+    ruleId = rule.id
+    const rulesDoc = doc(db, 'config', 'sms_rules')
+    const rules = (await getDoc(rulesDoc)).data()?.rules || []
+    await setDoc(rulesDoc, { rules: [...rules.filter(x => x.id !== rule.id), rule] })
+  }
+  await updateDoc(ref('bank_transactions', txn.id), {
+    dismissed: true, autoApplied: { docId, itemId: r.item.id, category: r.item.category, amount, ruleId },
+  })
+}
+
+// Reverses fileTxnInBudget (or the webhook's automatic filing): takes the
+// amount back off the line, forgets the rule that filed it, and puts the
+// transaction back in the Review list.
+export const unfileTxn = async (txn) => {
+  const a = txn.autoApplied
+  if (!a) return
+  // A rent cheque / maintenance fee the webhook settled: put it back as it was.
+  if (a.path) {
+    await updateDoc(doc(db, a.path), { ...a.prev, settledBySms: deleteField() })
+    await updateDoc(ref('bank_transactions', txn.id), { dismissed: false, autoApplied: deleteField() })
+    return
+  }
+  const budgetDoc = doc(db, 'budgets', a.docId)
+  const snap = await getDoc(budgetDoc)
+  if (snap.exists()) {
+    await setDoc(budgetDoc, { items: removeSmsFromBudget(snap.data().items || [], { itemId: a.itemId, amount: a.amount }) }, { merge: true })
+  }
+  if (a.ruleId) {
+    const rulesDoc = doc(db, 'config', 'sms_rules')
+    const rules = (await getDoc(rulesDoc)).data()?.rules || []
+    await setDoc(rulesDoc, { rules: rules.filter(x => x.id !== a.ruleId) })
+  }
+  await updateDoc(ref('bank_transactions', txn.id), { dismissed: false, autoApplied: deleteField() })
+}
+
 export const addBudgetItemFromTransaction = async (docId, item) => {
   const snap = await getDoc(doc(db, 'budgets', docId))
   const items = snap.exists() ? (snap.data().items || []) : []

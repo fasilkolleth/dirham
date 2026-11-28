@@ -301,7 +301,8 @@ function CardRow({ card, transactions, onEdit, onDelete, onAddTxn, onEditTxn, on
                 <button onClick={onEditDue} title="Edit due amount" className="text-[var(--text-3)] hover:text-[var(--accent-text)] transition-colors"><Pencil size={11} /></button>
               </div>
               <p className="text-xs text-[var(--text-2)] mt-1">
-                Due {formatCurrency(due, cur)}{!hasOverride && ' (auto)'} · Paid {formatCurrency(paid, cur)}
+                Due {formatCurrency(due, cur)}{!hasOverride && ' (auto)'}
+                {hasOverride && card.dueFromSms && card.dueDate && <> by {formatDate(card.dueDate)} (bank SMS)</>} · Paid {formatCurrency(paid, cur)}
               </p>
             </div>
             <span className={cn(
@@ -574,8 +575,8 @@ function DueEditModal({ card, onClose, updateMutation }) {
           placeholder="Auto-calculated from last month's purchases"
         />
         <div className="flex gap-3">
-          <Button variant="secondary" onClick={() => save({ dueAmount: null, dueAmountMonth: null })} disabled={saving} className="flex-1">Use calculated</Button>
-          <Button onClick={() => save({ dueAmount: Number(value) || 0, dueAmountMonth: formatMonthKey() })} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
+          <Button variant="secondary" onClick={() => save({ dueAmount: null, dueAmountMonth: null, dueFromSms: false })} disabled={saving} className="flex-1">Use calculated</Button>
+          <Button onClick={() => save({ dueAmount: Number(value) || 0, dueAmountMonth: formatMonthKey(), dueFromSms: false })} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Save'}</Button>
         </div>
       </div>
     </Modal>

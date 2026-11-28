@@ -98,3 +98,41 @@ export function resolveCardAmount(parsed, prevAvailableBalance) {
   if (prevAvailable > 0 && derived > 0) return derived
   return parsed.originalAmount * 3.6725
 }
+
+// Card notices that are neither a purchase nor a payment: the monthly bill
+// ("statement") and ENBD's "payment received, available limit is …". They
+// update the card itself instead of becoming transactions.
+const FAB_STATEMENT_RE = /payment due date of your FAB Credit Card ending with\s*(\d{4}) is\s*(\d{2})-(\d{2})-(\d{4})\.\s*The total amount due is AED\s*([\d,]+\.\d{2}) and the Minimum due amount is AED\s*([\d,]+\.\d{2})/i
+const ENBD_STATEMENT_RE = /Payment for Emirates NBD card ending\s*(\d{4}) is due on\s*(\d{2})\/(\d{2})\/(\d{2})[\s\S]*?Total Amt Due AED\s*([\d,]+\.\d{2}),?\s*Min Amt Due AED\s*([\d,]+\.\d{2})/i
+const ENBD_PAYMENT_RECEIVED_RE = /towards your Credit Card ending\s*(\d{4})[\s\S]*?was received[\s\S]*?available limit is AED\s*([\d,]+\.\d{2})/i
+
+export function parseCardNotice(text) {
+  if (!text) return null
+  let m = FAB_STATEMENT_RE.exec(text)
+  if (m) {
+    const [, last4, dd, mm, yyyy, total, min] = m
+    return { kind: 'statement', last4, dueDate: `${yyyy}-${mm}-${dd}`, amount: toNumber(total), minDue: toNumber(min) }
+  }
+  m = ENBD_STATEMENT_RE.exec(text)
+  if (m) {
+    const [, last4, dd, mm, yy, total, min] = m
+    return { kind: 'statement', last4, dueDate: `20${yy}-${mm}-${dd}`, amount: toNumber(total), minDue: toNumber(min) }
+  }
+  // The money itself already arrives via the bank's "deducted … towards
+  // payment of your Credit Card" SMS; this one only refreshes the limit.
+  m = ENBD_PAYMENT_RECEIVED_RE.exec(text)
+  if (m) return { kind: 'limit', last4: m[1], availableBalance: toNumber(m[2]) }
+  return null
+}
+
+// What a notice changes on the card doc. The bill becomes that month's due
+// amount (the app's "This Month's Bill" and the Reminders feed) and, if the
+// card has none yet, teaches it its usual due day.
+export function cardNoticeUpdate(notice, card = {}) {
+  if (notice.kind === 'limit') return { availableBalance: notice.availableBalance }
+  return {
+    dueAmount: notice.amount, dueAmountMonth: notice.dueDate.slice(0, 7),
+    dueDate: notice.dueDate, minDue: notice.minDue, dueFromSms: true,
+    ...(card.paymentDueDay ? {} : { paymentDueDay: Number(notice.dueDate.slice(8)) }),
+  }
+}

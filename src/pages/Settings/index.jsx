@@ -1,22 +1,17 @@
 import { useState, useEffect } from 'react'
-import { Sun, Moon, LogOut, Plus, Trash2, Pencil, Landmark, CalendarDays, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react'
+import { Sun, Moon, LogOut, CalendarDays, CheckCircle2, AlertCircle, ChevronDown } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
-import { Modal } from '@/components/ui/Modal'
-import { Input, Select } from '@/components/ui/Input'
-import { CategoryIcon } from '@/components/shared/CategoryIcon'
 import { useSettings } from '@/hooks/useSettings'
 import { useAuth, calendarDebugLogs } from '@/context/AuthContext'
 import { useApp } from '@/context/AppContext'
 import { useCalendarSync } from '@/hooks/useCalendarSync'
 import { MAX_EARLY_REMINDER_DAYS } from '@/services/googleCalendar'
-import { useBudget } from '@/hooks/useBudget'
-import { useBudgetGroups } from '@/hooks/useBudgetGroups'
-import { useBankAccounts } from '@/hooks/useBankAccounts'
+import { BudgetSetup } from './BudgetSetup'
 import { formatCurrency } from '@/utils/currencyFormatter'
-import { normCurrency, currencyMeta } from '@/utils/currencies'
+import { currencyMeta } from '@/utils/currencies'
 import {
   getDocs, collection, doc,
 } from 'firebase/firestore'
@@ -364,22 +359,12 @@ export default function SettingsPage() {
               </Card>
             </section>
 
-            {/* Budget Categories */}
+            {/* Monthly Budget: categories + their recurring lines */}
             <section>
-              <p className="section-label mb-3 px-1">Budget Categories</p>
+              <p className="section-label mb-3 px-1">Monthly Budget</p>
               <Card>
                 <CardContent className="pt-0 pb-0">
-                  <BudgetGroupsSection />
-                </CardContent>
-              </Card>
-            </section>
-
-            {/* Budget Template */}
-            <section>
-              <p className="section-label mb-3 px-1">Budget Template</p>
-              <Card>
-                <CardContent className="pt-0 pb-0">
-                  <BudgetTemplateSection />
+                  <BudgetSetup />
                 </CardContent>
               </Card>
             </section>
@@ -699,301 +684,5 @@ function AlertCalendarRow({ label, unit, thresholdValue, onThresholdChange, cale
         )}
       </div>
     </div>
-  )
-}
-
-/* ── Budget Template ─────────────────────────────────────────────────────── */
-
-function BudgetTemplateSection() {
-  const [showForm, setShowForm] = useState(false)
-  const [editIdx, setEditIdx] = useState(null)
-  const [form, setForm] = useState({ category: '', type: 'expense', planned: '', accountId: '', groupId: '' })
-  const { template, saveTemplateMutation } = useBudget()
-  const { groups } = useBudgetGroups()
-  const { accounts: allAccounts } = useBankAccounts()
-  const { activeCurrency } = useApp()
-  const accounts = allAccounts.filter(a => normCurrency(a.currency) === activeCurrency)
-  const items = template?.items || []
-
-  const handleSave = async () => {
-    if (!form.category.trim()) return toast.error('Enter category name')
-    let newItems
-    if (editIdx !== null) {
-      newItems = items.map((it, i) => i === editIdx ? { ...it, ...form, planned: Number(form.planned) || 0 } : it)
-    } else {
-      newItems = [...items, { ...form, planned: Number(form.planned) || 0, id: crypto.randomUUID() }]
-    }
-    await saveTemplateMutation.mutateAsync({ items: newItems })
-    setShowForm(false)
-    toast.success('Template updated')
-  }
-
-  const handleDelete = async (idx) => {
-    const newItems = items.filter((_, i) => i !== idx)
-    await saveTemplateMutation.mutateAsync({ items: newItems })
-    toast.success('Removed')
-  }
-
-  return (
-    <>
-      <div className="flex items-center justify-between h-12 border-b border-[var(--border)]">
-        <div>
-          <span className="text-sm font-medium text-[var(--text-1)]">Recurring Categories</span>
-          {items.length > 0 && (
-            <span className="ml-2 text-xs text-[var(--text-3)]">{items.length} item{items.length !== 1 ? 's' : ''}</span>
-          )}
-        </div>
-        <button
-          onClick={() => { setForm({ category: '', type: 'expense', planned: '', accountId: '', groupId: '' }); setEditIdx(null); setShowForm(true) }}
-          className="flex items-center gap-1.5 px-3 h-7 rounded-[var(--radius-md)] text-xs font-semibold bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors"
-        >
-          <Plus size={12} strokeWidth={2.5} /> Add
-        </button>
-      </div>
-
-      {items.length === 0 && (
-        <p className="text-xs text-[var(--text-3)] py-4 text-center leading-relaxed">
-          Add recurring budget categories here.<br />Each new month, load them with one tap.
-        </p>
-      )}
-
-      {items.length > 0 && (
-        <div className="divide-y divide-[var(--border)]">
-          {items.map((item, i) => (
-            <div key={i} className="flex items-center justify-between py-3 group">
-              <div className="flex items-center gap-3 flex-1 min-w-0">
-                <CategoryIcon name={item.category} type={item.type} />
-                <div className="flex-1 min-w-0 flex items-center gap-1.5">
-                  <span className="text-sm font-medium text-[var(--text-1)] truncate">{item.category}</span>
-                  <span className="text-xs text-[var(--text-3)] capitalize shrink-0">{item.type}</span>
-                  {item.accountId && <Landmark size={11} className="shrink-0 text-[var(--accent-text)]" />}
-                </div>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="text-sm font-semibold text-[var(--text-1)]">{formatCurrency(item.planned, activeCurrency)}</span>
-                <div className="flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                  <button
-                    onClick={() => { setForm({ category: item.category, type: item.type, planned: String(item.planned), accountId: item.accountId || '', groupId: item.groupId || '' }); setEditIdx(i); setShowForm(true) }}
-                    className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--accent-text)] hover:bg-[var(--accent-light)] transition-all"
-                  >
-                    <Pencil size={12} />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(i)}
-                    className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] transition-all"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <Modal open={showForm} onClose={() => setShowForm(false)} title={editIdx !== null ? 'Edit Template Item' : 'Add Template Item'}>
-        <div className="space-y-4">
-          <Input label="Category" value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. FAB Credit Card, Groceries" />
-          <div className="flex gap-2">
-            {['expense', 'income'].map(t => (
-              <button
-                key={t}
-                onClick={() => setForm(f => ({ ...f, type: t }))}
-                className={`flex-1 h-10 rounded-[var(--radius-lg)] text-sm font-medium transition-all ${form.type === t ? 'text-white' : 'bg-[var(--surface-2)] text-[var(--text-2)]'}`}
-                style={form.type === t ? { background: 'var(--accent)' } : {}}
-              >
-                {t.charAt(0).toUpperCase() + t.slice(1)}
-              </button>
-            ))}
-          </div>
-          <Input label={`Default Amount (${activeCurrency})`} type="number" value={form.planned} onChange={e => setForm(f => ({ ...f, planned: e.target.value }))} placeholder="0" />
-          {groups.length > 0 && (
-            <Select
-              label="Category (optional)"
-              value={form.groupId || ''}
-              onChange={e => setForm(f => ({ ...f, groupId: e.target.value }))}
-            >
-              <option value="">— Other —</option>
-              {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </Select>
-          )}
-          {accounts.length > 0 && (
-            <Select
-              label={form.type === 'income' ? 'Receive into account (optional)' : 'Pay from account (optional)'}
-              hint="If linked, copying this to a month carries the link — the actual then posts to this account. Leave blank for items tracked elsewhere (e.g. EMI, Rent)."
-              value={form.accountId || ''}
-              onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))}
-            >
-              <option value="">— Don't link to a bank —</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.bankName}{a.accountType ? ` · ${a.accountType}` : ''}</option>)}
-            </Select>
-          )}
-          <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
-            <Button onClick={handleSave} className="flex-1">Save</Button>
-          </div>
-        </div>
-      </Modal>
-    </>
-  )
-}
-
-/* ── Budget Categories (groups) ──────────────────────────────────────────── */
-
-const BLANK_GROUP = { name: '', fixed: false, rollover: false, cardLinked: false, monthlyLimit: {} }
-
-// Seeds the categories from Fasil's own plan (Sep 2026 budget conversation) —
-// a one-tap starting point, not a silent write; mirrors the Budget Template
-// empty state's "Load from Template" pattern.
-const SEED_GROUPS = [
-  { name: 'Credit Cards',      fixed: false, rollover: false, cardLinked: true, monthlyLimit: { AED: 1100 } },
-  { name: 'Monthly Meals',     fixed: true,  rollover: false, cardLinked: false },
-  { name: 'Rent',              fixed: true,  rollover: false, cardLinked: false },
-  { name: 'Loans',             fixed: true,  rollover: false, cardLinked: false },
-  { name: 'Emergency',         fixed: false, rollover: true,  cardLinked: false },
-  { name: 'Wifi & Mobile',     fixed: true,  rollover: false, cardLinked: false },
-  { name: 'Transfer to India', fixed: false, rollover: false, cardLinked: false },
-]
-
-function BudgetGroupsSection() {
-  const [showForm, setShowForm] = useState(false)
-  const [editIdx, setEditIdx] = useState(null)
-  const [form, setForm] = useState(BLANK_GROUP)
-  const { groups, saveMutation } = useBudgetGroups()
-  const { activeCurrency } = useApp()
-
-  const openAdd = () => { setForm(BLANK_GROUP); setEditIdx(null); setShowForm(true) }
-  const openEdit = (i) => { setForm({ monthlyLimit: {}, ...groups[i] }); setEditIdx(i); setShowForm(true) }
-
-  const handleSave = async () => {
-    if (!form.name.trim()) return toast.error('Enter a category name')
-    const id = editIdx !== null ? groups[editIdx].id : crypto.randomUUID()
-    const saved = {
-      ...form, name: form.name.trim(), id,
-      monthlyLimit: { ...(form.monthlyLimit || {}), [activeCurrency]: Number(form.monthlyLimit?.[activeCurrency]) || 0 },
-    }
-    let next = editIdx !== null ? groups.map(g => g.id === id ? saved : g) : [...groups, saved]
-    // Only one group can auto-fill from cards.
-    if (saved.cardLinked) next = next.map(g => g.id === id ? g : { ...g, cardLinked: false })
-    await saveMutation.mutateAsync(next)
-    setShowForm(false)
-    toast.success('Saved')
-  }
-
-  const handleDelete = async (i) => {
-    await saveMutation.mutateAsync(groups.filter((_, gi) => gi !== i))
-    toast.success('Removed')
-  }
-
-  // Order is just the array's own sequence — same as Budget Template above,
-  // no separate order field to keep in sync.
-  const move = async (i, dir) => {
-    const j = i + dir
-    if (j < 0 || j >= groups.length) return
-    const next = [...groups]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    await saveMutation.mutateAsync(next)
-  }
-
-  const seed = async () => {
-    await saveMutation.mutateAsync(SEED_GROUPS.map(g => ({ ...g, id: crypto.randomUUID() })))
-    toast.success('Categories added')
-  }
-
-  return (
-    <>
-      <div className="flex items-center justify-between h-12 border-b border-[var(--border)]">
-        <div>
-          <span className="text-sm font-medium text-[var(--text-1)]">Categories</span>
-          {groups.length > 0 && (
-            <span className="ml-2 text-xs text-[var(--text-3)]">{groups.length} group{groups.length !== 1 ? 's' : ''}</span>
-          )}
-        </div>
-        <button
-          onClick={openAdd}
-          className="flex items-center gap-1.5 px-3 h-7 rounded-[var(--radius-md)] text-xs font-semibold bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors"
-        >
-          <Plus size={12} strokeWidth={2.5} /> Add
-        </button>
-      </div>
-
-      {groups.length === 0 && (
-        <div className="py-4 text-center space-y-3">
-          <p className="text-xs text-[var(--text-3)] leading-relaxed px-2">
-            Group budget items so the Budget page shows a few tap-to-expand categories instead of one long list.
-          </p>
-          <button onClick={seed} className="text-xs font-semibold text-[var(--accent-text)] hover:text-[var(--accent)] transition-colors">
-            Use my example categories (Rent, Loans, Credit Cards…)
-          </button>
-        </div>
-      )}
-
-      {groups.length > 0 && (
-        <div className="divide-y divide-[var(--border)]">
-          {groups.map((g, i) => (
-            <div key={g.id || i} className="flex items-center justify-between py-3 group">
-              <div className="flex items-center gap-3 flex-1 min-w-0">
-                <CategoryIcon name={g.name} />
-                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-medium text-[var(--text-1)] truncate">{g.name}</span>
-                  {g.fixed && <span className="text-[10px] font-semibold text-[var(--text-3)] bg-[var(--surface-3)] px-1.5 py-0.5 rounded-full">Fixed</span>}
-                  {g.rollover && <span className="text-[10px] font-semibold text-[var(--success)] bg-[var(--success-bg)] px-1.5 py-0.5 rounded-full">Rolls over</span>}
-                  {g.cardLinked && (
-                    <span className="text-[10px] font-semibold text-[var(--accent-text)] bg-[var(--accent-light)] px-1.5 py-0.5 rounded-full">
-                      Card bills
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                <button onClick={() => move(i, -1)} disabled={i === 0} className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--accent-text)] disabled:opacity-30 transition-all">
-                  <ChevronUp size={13} />
-                </button>
-                <button onClick={() => move(i, 1)} disabled={i === groups.length - 1} className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--accent-text)] disabled:opacity-30 transition-all">
-                  <ChevronDown size={13} />
-                </button>
-                <button onClick={() => openEdit(i)} className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--accent-text)] hover:bg-[var(--accent-light)] transition-all">
-                  <Pencil size={12} />
-                </button>
-                <button onClick={() => handleDelete(i)} className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-3)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] transition-all">
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <Modal open={showForm} onClose={() => setShowForm(false)} title={editIdx !== null ? 'Edit Category' : 'Add Category'}>
-        <div className="space-y-4">
-          <Input label="Name" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Credit Cards, Rent" />
-          <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
-            <input type="checkbox" className="mt-0.5" checked={form.fixed} onChange={e => setForm(f => ({ ...f, fixed: e.target.checked }))} />
-            <span>
-              Fixed
-              <span className="block text-[var(--text-3)] mt-0.5">Same amount every month (Rent, Loans, Wifi…) — cosmetic only.</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
-            <input type="checkbox" className="mt-0.5" checked={form.rollover} onChange={e => setForm(f => ({ ...f, rollover: e.target.checked }))} />
-            <span>
-              Rolls over
-              <span className="block text-[var(--text-3)] mt-0.5">Shows last month's unspent amount as a "carried in" note (e.g. Emergency fund).</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2.5 text-xs text-[var(--text-2)] cursor-pointer">
-            <input type="checkbox" className="mt-0.5" checked={form.cardLinked} onChange={e => setForm(f => ({ ...f, cardLinked: e.target.checked }))} />
-            <span>
-              Credit card bills
-              <span className="block text-[var(--text-3)] mt-0.5">Each line here can take its paid amount from a card's bill payments automatically (pick the card on the line). Only one category can do this.</span>
-            </span>
-          </label>
-          <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setShowForm(false)} className="flex-1">Cancel</Button>
-            <Button onClick={handleSave} className="flex-1">Save</Button>
-          </div>
-        </div>
-      </Modal>
-    </>
   )
 }

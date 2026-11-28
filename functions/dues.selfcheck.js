@@ -43,6 +43,11 @@ assert.deepEqual(dues.map((x) => x.key), [
   'card:c1:2026-12-03', 'emi:e1:2026-12-05', 'cheque:p1:q1:2026-12-15',
 ])
 
+// A bill SMS (dueDate + dueAmount) sets the exact day and amount; a past one falls back to the due day.
+const billed = openDues({ cards: [{ id: 'b', cardName: 'FAB', paymentDueDay: 25, dueDate: '2026-11-30', dueAmount: 1440.07, dueAmountMonth: '2026-11' }] }, today)
+assert.deepEqual(billed.map((x) => [x.key, x.what]), [['card:b:2026-11-30', 'Pay FAB bill AED 1,440']])
+assert.equal(openDues({ cards: [{ id: 'b', cardName: 'FAB', paymentDueDay: 1, dueDate: '2026-10-26' }] }, today)[0].due, '2026-12-01')
+
 // Low balance: AED outgoings through 4 Dec = 3000 (cheque) + 400 (card) = 3400 vs 3000.
 const low = lowBalance(dues, [{ currency: 'AED', balance: 2000 }, { balance: 1000 }], today)
 assert.equal(low.length, 1)                                  // no INR accounts → no INR warning

@@ -1,10 +1,12 @@
 import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https'
+import { onSchedule } from 'firebase-functions/v2/scheduler'
 import admin from 'firebase-admin'
 import https from 'node:https'
 import crypto from 'node:crypto'
-import { parseCardSms, resolveCardAmount } from './smsParser.js'
+import { parseCardSms, resolveCardAmount, parseCardNotice, cardNoticeUpdate } from './smsParser.js'
 import { parseBankSms, maskMatches, findPendingMatch } from './bankSmsParser.js'
-import { handleMcpHttp, approveAuthRequest } from './mcp.js'
+import { handleMcpHttp, approveAuthRequest, todayDubai } from './mcp.js'
+import { findRule, addSmsToBudget, monthFromTemplate, matchPropertyItem } from './smsMatch.js'
 import { handleDuesHttp } from './dues.js'
 
 admin.initializeApp()
@@ -171,7 +173,9 @@ async function handleBankSms(db, text, parsed) {
     match = findPendingMatch(histSnap.docs.map((d) => ({ id: d.id, ...d.data() })), parsed)
   }
 
-  await db.collection('bank_transactions').doc(id).set({
+  const txRef = db.collection('bank_transactions').doc(id)
+  const isNew = !(await txRef.get()).exists // a re-sent SMS must not be filed twice
+  await txRef.set({
     accountId: accountDoc?.id || null,
     mask: parsed.mask,
     direction: parsed.direction,
@@ -210,8 +214,110 @@ async function handleBankSms(db, text, parsed) {
     await accountDoc.ref.update({ balance: admin.firestore.FieldValue.increment(signed) })
   }
 
-  return { matched: true, accountId: accountDoc.id, confirmed: !!match }
+  // Money the app didn't already expect: a remembered rule files it straight
+  // into the budget (otherwise it waits in the app's Review list).
+  // Rent cheques / maintenance fees first (exact amounts), then budget rules.
+  const settled = isNew && !match ? await settlePropertyItem(db, txRef, parsed, accountDoc) : null
+  const filed = isNew && !match && !settled ? await applySmsRule(db, txRef, parsed, accountDoc) : null
+
+  return { matched: true, accountId: accountDoc.id, confirmed: !!match, settled, filed }
 }
+
+const budgetRef = (db, month, currency) => db.collection('budgets').doc(currency === 'INR' ? `${month}__INR` : month)
+
+// Starts a month from the template if it has no budget yet. Never touches a
+// month that already exists, even an emptied one.
+async function ensureMonth(db, month, currency) {
+  const tmplId = currency === 'INR' ? 'budget_template__INR' : 'budget_template'
+  const template = (await db.collection('config').doc(tmplId).get()).data()?.items || []
+  if (!template.length) return false
+  const ref = budgetRef(db, month, currency)
+  return db.runTransaction(async (t) => {
+    if ((await t.get(ref)).exists) return false
+    t.set(ref, { items: monthFromTemplate(template, () => crypto.randomUUID()), month, createdAt: new Date().toISOString(), autoStarted: true })
+    return true
+  })
+}
+
+const day10 = (v) => (typeof v?.toDate === 'function' ? v.toDate().toISOString() : String(v || '')).slice(0, 10)
+const sameCur = (a, b) => (String(a || '').toUpperCase() === 'INR') === (String(b || '').toUpperCase() === 'INR')
+
+// Pending rent cheques (owned: money in; rented: money out) and maintenance
+// fees (owned: money out) in this account's currency — see matchPropertyItem.
+async function pendingPropertyItems(db, currency) {
+  const items = []
+  for (const coll of ['property_owned', 'property_rented']) {
+    const owned = coll === 'property_owned'
+    for (const p of (await db.collection(coll).get()).docs) {
+      const d = p.data()
+      if (!sameCur(d.currency, currency)) continue
+      const name = [d.buildingName, d.roomNumber].filter(Boolean).join(' ') || 'property'
+      for (const c of (await p.ref.collection('cheques').get()).docs) {
+        const q = c.data()
+        if (q.status === 'cleared' || q.status === 'bounced') continue
+        const due = day10(q.dueDate)
+        items.push({
+          kind: 'cheque', path: c.ref.path, propId: p.id, amount: Number(q.amount) || 0, due, chequeNumber: q.chequeNumber || '',
+          direction: owned ? 'credit' : 'debit',
+          label: owned ? `Rent cheque from ${d.tenantName || name}` : `Rent cheque to ${d.landlordName || name}`,
+        })
+      }
+      if (!owned) continue
+      for (const f of (await p.ref.collection('maintenance_fees').get()).docs) {
+        const x = f.data()
+        if (x.status === 'paid') continue
+        const q = Number(String(x.quarter || 'Q1').slice(1)) || 1
+        items.push({
+          kind: 'fee', path: f.ref.path, propId: p.id, amount: Number(x.amount) || 0, direction: 'debit',
+          due: `${x.year}-${String(q * 3 - 2).padStart(2, '0')}-01`, label: `${name} ${x.quarter || 'Q1'} ${x.year} maintenance`,
+        })
+      }
+    }
+  }
+  return items
+}
+
+// Marks the matching cheque cleared / fee paid. Never posts to a balance:
+// this SMS is the bank movement. prev is kept for the app's Undo.
+async function settlePropertyItem(db, txRef, parsed, accountDoc) {
+  const hit = matchPropertyItem(await pendingPropertyItems(db, accountDoc.data().currency), parsed)
+  if (!hit) return null
+  const ref = db.doc(hit.path)
+  const cur0 = (await ref.get()).data() || {}
+  const fee = hit.kind === 'fee'
+  const prev = fee ? { status: cur0.status || 'pending', datePaid: cur0.datePaid || '' } : { status: cur0.status || 'pending' }
+  await ref.update(fee ? { status: 'paid', datePaid: parsed.date, settledBySms: txRef.id } : { status: 'cleared', settledBySms: txRef.id })
+  await txRef.update({ dismissed: true, autoApplied: { path: hit.path, kind: hit.kind, category: hit.label, amount: 0, prev } })
+  return { kind: hit.kind, label: hit.label }
+}
+
+async function applySmsRule(db, txRef, parsed, accountDoc) {
+  const rules = (await db.collection('config').doc('sms_rules').get()).data()?.rules || []
+  const rule = findRule(rules, parsed)
+  if (!rule) return null
+  const currency = String(accountDoc.data().currency).toUpperCase() === 'INR' ? 'INR' : 'AED'
+  const month = parsed.date.slice(0, 7)
+  await ensureMonth(db, month, currency)
+  const ref = budgetRef(db, month, currency)
+  const item = await db.runTransaction(async (t) => {
+    const items = (await t.get(ref)).data()?.items || []
+    const r = addSmsToBudget(items, { category: rule.category, type: rule.type, amount: parsed.amount, newId: crypto.randomUUID() })
+    t.set(ref, { items: r.items }, { merge: true })
+    return r.item
+  })
+  await txRef.update({ dismissed: true, autoApplied: { docId: ref.id, itemId: item.id, category: item.category, amount: parsed.amount, ruleId: rule.id } })
+  return item.category
+}
+
+// Every night just after midnight (Dubai): the new month's budget starts
+// itself from the template, so nobody has to tap "Load from Template".
+export const startBudgetMonth = onSchedule({ schedule: '5 0 * * *', timeZone: 'Asia/Dubai' }, async () => {
+  const db = admin.firestore()
+  const month = todayDubai().slice(0, 7)
+  for (const c of ['AED', 'INR']) {
+    if (await ensureMonth(db, month, c)) console.log(`startBudgetMonth: started ${month} ${c}`)
+  }
+})
 
 // Webhook target for an iOS Shortcuts automation ("When I get a message
 // containing FAB") that forwards the SMS text here. No Firebase Auth (a
@@ -291,6 +397,17 @@ export const cardSmsWebhook = onRequest(async (req, res) => {
   // and a bank debit, so both parsers run on every message.
   const bank = parseBankSms(text)
   const bankResult = bank ? await handleBankSms(db, text, bank) : null
+
+  // A bill or "limit after payment" notice updates the card, no transaction.
+  const notice = !parsed && !bank ? parseCardNotice(text) : null
+  if (notice) {
+    const cardDoc = (await db.collection('credit_cards').where('last4', '==', notice.last4).limit(1).get()).docs[0]
+    if (cardDoc) {
+      await cardDoc.ref.update(cardNoticeUpdate(notice, cardDoc.data()))
+      res.status(200).json({ ok: true, notice: notice.kind, cardId: cardDoc.id })
+      return
+    }
+  }
 
   if (!parsed) {
     if (!bank) {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Pencil, Trash2, Wallet, PiggyBank, Plus, X, ArrowLeftRight, Receipt, Users, Coins, CalendarClock, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, MessageCircleWarning, ClipboardPaste } from 'lucide-react'
+import { Pencil, Trash2, Wallet, PiggyBank, Plus, X, ArrowLeftRight, Receipt, Users, Coins, CalendarClock, ChevronDown, ChevronUp, ChevronRight, Eye, EyeOff, MessageCircleWarning, ClipboardPaste, Check, Sparkles, Undo2 } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Modal, ConfirmModal } from '@/components/ui/Modal'
@@ -12,6 +12,11 @@ import { useTransfers } from '@/hooks/useTransfers'
 import { useBankTransactions, usePendingPostings, useUnrecognizedSms } from '@/hooks/useBankTransactions'
 import { useLending } from '@/hooks/useLending'
 import { useBorrowing } from '@/hooks/useBorrowing'
+import { useBudget } from '@/hooks/useBudget'
+import { useBudgetGroups } from '@/hooks/useBudgetGroups'
+import { useCreditCards, useCardTransactions } from '@/hooks/useCreditCards'
+import { applyCardPayments } from '@/utils/budgetGroups'
+import { suggestBudgetLine, suggestCountedLine, suggestLoan, isCardBill } from '@sms/smsMatch.js'
 import { currentMonthKey } from '@/utils/dateHelpers'
 import { DEFAULT_CURRENCY } from '@/utils/currencies'
 import { useApp } from '@/context/AppContext'
@@ -22,6 +27,7 @@ import { formatCurrency } from '@/utils/currencyFormatter'
 import { normCurrency, CURRENCIES } from '@/utils/currencies'
 import { formatDate, toDateInput } from '@/utils/dateHelpers'
 import toast from 'react-hot-toast'
+import { setFlagOn } from '@/services/firestore'
 import { cn } from '@/utils/cn'
 
 const BLANK = { bankName: '', accountType: 'savings', balance: '', accountNumber: '' }
@@ -45,12 +51,14 @@ export default function BankBalancesPage() {
 
   const { accounts: allAccounts, isLoading, addMutation, updateMutation, deleteMutation } = useBankAccounts()
   const { transfers: allTransfers, addMutation: addTransferMutation, deleteMutation: deleteTransferMutation } = useTransfers()
-  const { transactions: bankTxns, updateMutation: updateTxnMutation, dismissMutation, addToBudgetMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation } = useBankTransactions()
+  const { transactions: bankTxns, updateMutation: updateTxnMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, fileMutation, unfileMutation } = useBankTransactions()
   const { lendings } = useLending()
   const { borrowings } = useBorrowing()
   const [reviewTxn, setReviewTxn] = useState(null)
   const [unrecognizedSms, setUnrecognizedSms] = useState(null)
   const [showAddFromSms, setShowAddFromSms] = useState(false)
+  const [showAllReview, setShowAllReview] = useState(false)
+  const [showAllSms, setShowAllSms] = useState(false)
   const { sumFor } = usePendingPostings()
   const { unresolved: unresolvedSms, resolveMutation: resolveSmsMutation, recordMutation: recordSmsMutation } = useUnrecognizedSms()
   const { activeCurrency, balancesHidden, toggleBalancesHidden } = useApp()
@@ -63,7 +71,61 @@ export default function BankBalancesPage() {
 
   // Bank SMS that didn't line up with anything the app already knew about —
   // i.e. spending we never recorded. Everything else is confirmed and silent.
-  const unreviewed = bankTxns.filter(t => !t.matchedHistoryId && !t.dismissed && (!t.accountId || accountIds.has(t.accountId)))
+  // Card bill payments are left out: they reach the budget through the card.
+  const unreviewed = bankTxns.filter(t => !t.matchedHistoryId && !t.dismissed && !isCardBill(t) && (!t.accountId || accountIds.has(t.accountId)))
+
+  // One-tap guesses for this month's unreviewed money (functions/smsMatch.js):
+  // the SMS carry no names, so it's by amount — an unpaid budget line of about
+  // this size, or a loan with exactly this much left.
+  const monthKey = currentMonthKey()
+  const budgetDocId = activeCurrency === DEFAULT_CURRENCY ? monthKey : `${monthKey}__${activeCurrency}`
+  const { budget } = useBudget(monthKey)
+  const { groups } = useBudgetGroups()
+  const { cards } = useCreditCards()
+  const { transactions: cardTxns } = useCardTransactions()
+  const budgetLines = applyCardPayments(budget?.items || [], groups, cards.filter(c => normCurrency(c.currency) === activeCurrency), cardTxns, monthKey)
+    .filter(i => !i.cardName) // card bills come from the card's own payments
+  const openLoans = [
+    ...lendings.filter(l => l.status !== 'settled' && normCurrency(l.currency) === activeCurrency)
+      .map(l => ({ id: l.id, kind: 'lending', name: l.borrowerName, amount: l.amountLent, remaining: l.balanceRemaining })),
+    ...borrowings.filter(b => b.status !== 'settled' && normCurrency(b.currency) === activeCurrency)
+      .map(b => ({ id: b.id, kind: 'borrowing', name: b.lenderName, amount: b.amountBorrowed, remaining: b.balanceRemaining })),
+  ]
+  const suggestFor = (t) => {
+    if (String(t.date || '').slice(0, 7) !== monthKey) return null
+    const loan = suggestLoan(openLoans, t)
+    if (loan) return { kind: loan.kind, loanId: loan.id, label: t.direction === 'credit' ? `${loan.name} repaying you` : `Repaying ${loan.name}` }
+    const line = suggestBudgetLine(budgetLines, t)
+    if (line) return { kind: 'budget', category: line.category, label: line.category }
+    const paid = suggestCountedLine(budgetLines, t)
+    return paid ? { kind: 'counted', category: paid.category, label: `${paid.category}, already counted` } : null
+  }
+  // Hide rows that need no review (one, older ones, or all), with Undo.
+  const hideRows = async (coll, field, ids, label) => {
+    try { await setFlagOn(coll, ids, field, true) } catch (err) { console.error(err); return toast.error('Failed to update') }
+    toast(tt => (
+      <span className="flex items-center gap-3 text-sm">
+        {label}
+        <button className="font-semibold text-[var(--accent-text)]"
+          onClick={() => { toast.dismiss(tt.id); setFlagOn(coll, ids, field, false) }}>Undo</button>
+      </span>
+    ), { icon: '✓' })
+  }
+  const olderIds = unreviewed.filter(t => !String(t.date || '').startsWith(monthKey)).map(t => t.id)
+  const hideTxns = (ids, label) => hideRows('bank_transactions', 'dismissed', ids, label)
+  const hideSms = (ids, label) => hideRows('unrecognized_sms', 'resolved', ids, label)
+
+  // remember = file the same kind of payment automatically from now on.
+  const acceptSuggestion = async (t, sug, remember = true) => {
+    try {
+      if (sug.kind === 'counted') await fileMutation.mutateAsync({ txn: t, docId: budgetDocId, category: sug.category, remember: true, counted: true })
+      else if (sug.kind === 'budget') await fileMutation.mutateAsync({ txn: t, docId: budgetDocId, category: sug.category, remember })
+      else await linkToLoanMutation.mutateAsync({ txn: t, kind: sug.kind, loanId: sug.loanId })
+      toast.success(sug.kind === 'counted' ? `Got it · next time it goes to ${sug.category} automatically`
+        : sug.kind === 'budget' ? `Added to ${sug.category}${remember ? ' · will do this automatically' : ''}` : 'Repayment recorded')
+      return true
+    } catch (err) { console.error(err); toast.error('Failed to save'); return false }
+  }
 
   const openAdd = () => { setForm({ ...BLANK, currency: activeCurrency }); setEditId(null); setShowForm(true) }
   const openEdit = (acc) => {
@@ -170,16 +232,20 @@ export default function BankBalancesPage() {
 
         {unresolvedSms.length > 0 && (
           <div>
-            <p className="section-label mb-2 px-1 flex items-center gap-1.5 text-[var(--danger)]">
-              <MessageCircleWarning size={13} /> Unrecognized Messages · {unresolvedSms.length}
-            </p>
+            <div className="flex items-center justify-between gap-2 mb-2 px-1">
+              <p className="section-label flex items-center gap-1.5 text-[var(--danger)]">
+                <MessageCircleWarning size={13} /> Unrecognized Messages · {unresolvedSms.length}
+              </p>
+              <button onClick={() => hideSms(unresolvedSms.map(s => s.id), `Dismissed ${unresolvedSms.length} messages`)}
+                className="text-xs font-semibold text-[var(--accent-text)] shrink-0">Dismiss all</button>
+            </div>
             <Card>
               <CardContent className="py-1 divide-y divide-[var(--border)]">
-                {unresolvedSms.slice(0, 8).map(s => (
+                {(showAllSms ? unresolvedSms : unresolvedSms.slice(0, 8)).map(s => (
+                  <div key={s.id} className="flex items-center gap-2">
                   <button
-                    key={s.id}
                     onClick={() => setUnrecognizedSms(s)}
-                    className="w-full flex items-center justify-between gap-2 py-2.5 text-left active:opacity-70 transition-opacity"
+                    className="flex-1 min-w-0 flex items-center justify-between gap-2 py-2.5 text-left active:opacity-70 transition-opacity"
                   >
                     <div className="min-w-0">
                       <p className="text-sm text-[var(--text-1)] truncate">{s.rawText}</p>
@@ -187,7 +253,17 @@ export default function BankBalancesPage() {
                     </div>
                     <ChevronRight size={14} className="text-[var(--text-3)] shrink-0" />
                   </button>
+                  <button onClick={() => hideSms([s.id], 'Dismissed')} aria-label="Dismiss"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-3)] hover:bg-[var(--surface-2)] active:scale-95 transition-all shrink-0">
+                    <X size={15} />
+                  </button>
+                  </div>
                 ))}
+                {unresolvedSms.length > 8 && (
+                  <button onClick={() => setShowAllSms(v => !v)} className="w-full py-2.5 text-xs font-semibold text-[var(--accent-text)]">
+                    {showAllSms ? 'Show less' : `Show all ${unresolvedSms.length}`}
+                  </button>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -195,26 +271,60 @@ export default function BankBalancesPage() {
 
         {unreviewed.length > 0 && (
           <div>
-            <p className="section-label mb-2 px-1">Review · {unreviewed.length}</p>
+            <div className="flex items-center justify-between gap-2 mb-2 px-1">
+              <p className="section-label">Review · {unreviewed.length}</p>
+              {olderIds.length > 0 ? (
+                <button onClick={() => hideTxns(olderIds, `Cleared ${olderIds.length} from earlier months`)}
+                  className="text-xs font-semibold text-[var(--accent-text)] shrink-0">Clear {olderIds.length} from earlier months</button>
+              ) : (
+                <button onClick={() => hideTxns(unreviewed.map(t => t.id), `Dismissed ${unreviewed.length}`)}
+                  className="text-xs font-semibold text-[var(--accent-text)] shrink-0">Dismiss all</button>
+              )}
+            </div>
             <Card>
               <CardContent className="py-1 divide-y divide-[var(--border)]">
-                {unreviewed.slice(0, 8).map(t => (
-                  <button
-                    key={t.id}
-                    onClick={() => setReviewTxn(t)}
-                    className="w-full flex items-center justify-between gap-2 py-2.5 text-left active:opacity-70 transition-opacity"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm text-[var(--text-1)] truncate">{t.description || 'Unlabelled'}</p>
-                      <p className="text-xs text-[var(--text-3)] truncate">
-                        {formatDate(t.date)}{t.accountId ? '' : ' · unknown account'}
-                      </p>
-                    </div>
-                    <span className={cn('text-sm font-semibold tabular-nums shrink-0', t.direction === 'credit' ? 'text-[var(--success)]' : 'text-[var(--text-1)]')}>
-                      {t.direction === 'credit' ? '+' : '\u2212'}{formatCurrency(t.amount, activeCurrency)}
-                    </span>
+                {(showAllReview ? unreviewed : unreviewed.slice(0, 8)).map(t => {
+                  const sug = suggestFor(t)
+                  return (
+                    <div key={t.id} className="flex items-center gap-2 py-2.5">
+                      <button onClick={() => setReviewTxn(t)} className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left active:opacity-70 transition-opacity">
+                        <div className="min-w-0">
+                          <p className="text-sm text-[var(--text-1)] truncate">{t.description || 'Unlabelled'}</p>
+                          {sug ? (
+                            <p className="text-xs text-[var(--accent-text)] truncate flex items-center gap-1">
+                              <Sparkles size={11} className="shrink-0" /> {sug.label}?
+                            </p>
+                          ) : (
+                            <p className="text-xs text-[var(--text-3)] truncate">
+                              {formatDate(t.date)}{t.accountId ? '' : ' · unknown account'}
+                            </p>
+                          )}
+                        </div>
+                        <span className={cn('text-sm font-semibold tabular-nums shrink-0', t.direction === 'credit' ? 'text-[var(--success)]' : 'text-[var(--text-1)]')}>
+                          {t.direction === 'credit' ? '+' : '\u2212'}{formatCurrency(t.amount, activeCurrency)}
+                        </span>
+                      </button>
+                      {sug && (
+                        <button
+                          onClick={() => acceptSuggestion(t, sug)}
+                          aria-label={`Yes, ${sug.label}`}
+                          className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--success-bg)] text-[var(--success)] hover:brightness-95 active:scale-95 transition-all shrink-0"
+                        >
+                          <Check size={15} strokeWidth={3} />
+                        </button>
+                      )}
+                      <button onClick={() => hideTxns([t.id], 'Dismissed')} aria-label="Dismiss"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-3)] hover:bg-[var(--surface-2)] active:scale-95 transition-all shrink-0">
+                    <X size={15} />
                   </button>
-                ))}
+                    </div>
+                  )
+                })}
+                {unreviewed.length > 8 && (
+                  <button onClick={() => setShowAllReview(v => !v)} className="w-full py-2.5 text-xs font-semibold text-[var(--accent-text)]">
+                    {showAllReview ? 'Show less' : `Show all ${unreviewed.length}`}
+                  </button>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -308,8 +418,13 @@ export default function BankBalancesPage() {
         onClose={() => setReviewTxn(null)}
         updateMutation={updateTxnMutation}
         dismissMutation={dismissMutation}
-        addToBudgetMutation={addToBudgetMutation}
         linkToLoanMutation={linkToLoanMutation}
+        unfileMutation={unfileMutation}
+        fileMutation={fileMutation}
+        budgetDocId={budgetDocId}
+        lineNames={budgetLines.map(l => l.category)}
+        suggestion={reviewTxn ? suggestFor(reviewTxn) : null}
+        onAcceptSuggestion={acceptSuggestion}
         createLoanMutation={createLoanMutation}
         confirmDisbursementMutation={confirmDisbursementMutation}
         activeLendings={lendings.filter(l => l.status !== 'settled')}
@@ -344,7 +459,7 @@ export default function BankBalancesPage() {
 // title, or link it to a loan repayment (no account re-posting — the balance
 // is already true from the SMS, this only labels it). An unresolved one (no
 // match yet, not dismissed) additionally offers Dismiss / Add to Budget.
-function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudgetMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, activeLendings = [], activeBorrowings = [] }) {
+function ReviewModal({ txn, onClose, updateMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, activeLendings = [], activeBorrowings = [], fileMutation, unfileMutation, budgetDocId, lineNames = [], suggestion, onAcceptSuggestion }) {
   const { activeCurrency } = useApp()
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('')
@@ -353,6 +468,7 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudge
   const [showNewLoan, setShowNewLoan] = useState(false)
   const [newLoanName, setNewLoanName] = useState('')
   const [saving, setSaving] = useState(false)
+  const [remember, setRemember] = useState(true)
 
   useEffect(() => {
     setTitle(txn?.description || '')
@@ -361,6 +477,7 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudge
     setShowExisting(false)
     setShowNewLoan(false)
     setNewLoanName('')
+    setRemember(true)
   }, [txn?.id])
 
   if (!txn) return null
@@ -432,26 +549,31 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudge
     finally { setSaving(false) }
   }
 
+  // Adds to the line of that name (or a new one) — this month's budget.
   const handleAddToBudget = async () => {
-    if (!category.trim()) return toast.error('Enter a category')
+    if (!category.trim()) return toast.error('Pick or type a budget line')
     setSaving(true)
     try {
-      const monthKey = currentMonthKey()
-      const docId = activeCurrency === DEFAULT_CURRENCY ? monthKey : `${monthKey}__${activeCurrency}`
-      const item = {
-        id: newId(),
-        category: category.trim(),
-        type: isCredit ? 'income' : 'expense',
-        planned: 0,
-        actual: txn.amount,
-        postedAmount: txn.amount, // already reflected in the balance via the SMS — not re-posted
-        accountId: txn.accountId || '',
-        notes: 'From bank SMS',
-      }
-      await addToBudgetMutation.mutateAsync({ id: txn.id, docId, item })
-      toast.success('Added to budget')
+      await fileMutation.mutateAsync({ txn, docId: budgetDocId, category, remember })
+      toast.success(`Added to ${category.trim()}${remember ? ' · will do this automatically' : ''}`)
       onClose()
     } catch (err) { console.error(err); toast.error('Failed to add') }
+    finally { setSaving(false) }
+  }
+
+  const handleAccept = async () => {
+    setSaving(true)
+    if (await onAcceptSuggestion(txn, suggestion, remember)) onClose()
+    setSaving(false)
+  }
+
+  const handleUnfile = async () => {
+    setSaving(true)
+    try {
+      await unfileMutation.mutateAsync(txn)
+      toast.success(txn.autoApplied.path ? `Undone: ${txn.autoApplied.category} is pending again` : `Removed from ${txn.autoApplied.category}`)
+      onClose()
+    } catch (err) { console.error(err); toast.error('Failed to undo') }
     finally { setSaving(false) }
   }
 
@@ -464,6 +586,38 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudge
             {isCredit ? '+' : '−'}{formatCurrency(txn.amount, activeCurrency)}
           </span>
         </div>
+
+        {txn.autoApplied && (
+          <div className="flex items-center gap-3 rounded-[var(--radius-md)] bg-[var(--success-bg)] px-3 py-2.5">
+            <Check size={15} className="text-[var(--success)] shrink-0" />
+            <p className="flex-1 min-w-0 text-sm text-[var(--text-1)]">
+              {txn.autoApplied.path ? (txn.autoApplied.kind === 'fee' ? 'Marked paid:' : 'Marked cleared:') : txn.autoApplied.amount ? 'Added to' : 'Already counted in'} <span className="font-semibold">{txn.autoApplied.category}</span>
+              {(txn.autoApplied.ruleId || txn.autoApplied.path) && <span className="block text-[11px] text-[var(--text-3)]">{txn.autoApplied.path ? 'Matched automatically by amount' : 'Filed automatically for this kind of payment'}</span>}
+            </p>
+            <button onClick={handleUnfile} disabled={saving} className="flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] shrink-0">
+              <Undo2 size={13} /> Undo
+            </button>
+          </div>
+        )}
+
+        {unresolved && suggestion && (
+          <div className="rounded-[var(--radius-md)] border border-[var(--accent)] bg-[var(--accent-light)] p-3 space-y-2.5">
+            <div className="flex items-start gap-2">
+              <Sparkles size={14} className="text-[var(--accent-text)] shrink-0 mt-0.5" />
+              <p className="text-sm text-[var(--text-1)]">Looks like <span className="font-semibold">{suggestion.label}</span></p>
+            </div>
+            {suggestion.kind === 'counted' && (
+              <p className="text-xs text-[var(--text-2)]">This line is already paid, so nothing gets added. Nest just learns it and files this payment there automatically from next month.</p>
+            )}
+            {suggestion.kind === 'budget' && (
+              <label className="flex items-center gap-2 text-xs text-[var(--text-2)]">
+                <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                Do this automatically next time
+              </label>
+            )}
+            <Button onClick={handleAccept} disabled={saving} className="w-full"><Check size={14} /> Yes, that's right</Button>
+          </div>
+        )}
 
         <Input label="Title" value={title} onChange={e => setTitle(e.target.value)} placeholder="Unlabelled" />
 
@@ -540,7 +694,14 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, addToBudge
 
         {unresolved && (
           <div className="border-t border-[var(--border)] pt-4 space-y-3">
-            <Input label="Or add to budget as" value={category} onChange={e => setCategory(e.target.value)} placeholder="e.g. Groceries, Salary" />
+            <Input label="Or add to a budget line" list="budget-lines" value={category} onChange={e => setCategory(e.target.value)} placeholder="Pick a line or type a new one" />
+            <datalist id="budget-lines">{lineNames.map(n => <option key={n} value={n} />)}</datalist>
+            {!suggestion && (
+              <label className="flex items-center gap-2 text-xs text-[var(--text-2)]">
+                <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                Do this automatically for this kind of payment
+              </label>
+            )}
             <div className="flex gap-3">
               <Button variant="secondary" onClick={handleDismiss} disabled={saving} className="flex-1">Dismiss</Button>
               <Button onClick={handleAddToBudget} disabled={saving} className="flex-1">{saving ? 'Saving…' : 'Add to Budget'}</Button>
@@ -743,8 +904,8 @@ function AccountCard({ acc, onAllocate, onEdit, onDelete, pendingSum = 0, txns =
                       className="w-full flex items-center justify-between gap-2 text-xs -mx-1 px-1 py-0.5 rounded-[var(--radius-sm)] text-left hover:bg-[var(--surface-2)] active:opacity-70 transition-colors"
                     >
                       <span className="text-[var(--text-2)] truncate pr-2 flex items-center">
-                        {t.description || 'Unlabelled'}
-                        {t.matchedHistoryId && <span className="text-[var(--success)] ml-1.5">✓</span>}
+                        {t.autoApplied ? t.autoApplied.category : (t.description || 'Unlabelled')}
+                        {(t.matchedHistoryId || t.autoApplied) && <span className="text-[var(--success)] ml-1.5">✓</span>}
                         <ChevronRight size={12} className="text-[var(--text-3)] ml-1 shrink-0" />
                       </span>
                       <span className={cn('font-medium shrink-0 tabular-nums', t.direction === 'credit' ? 'text-[var(--success)]' : 'text-[var(--text-1)]')}>

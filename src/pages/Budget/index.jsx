@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Pencil, Trash2, Check, X,
   PiggyBank, Plus, StickyNote, AlertTriangle, Clock, Landmark, Search,
-  CheckCircle2, CheckCheck, CreditCard as CreditCardIcon,
+  CheckCircle2, CheckCheck, CreditCard as CreditCardIcon, Sparkles,
 } from 'lucide-react'
 import { Layout } from '@/components/layout/Layout'
 import { Header } from '@/components/layout/Header'
@@ -18,6 +19,8 @@ import { useBudget } from '@/hooks/useBudget'
 import { useBudgetGroups } from '@/hooks/useBudgetGroups'
 import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useCreditCards, useCardTransactions } from '@/hooks/useCreditCards'
+import { useBankTransactions } from '@/hooks/useBankTransactions'
+import { isCardBill } from '@sms/smsMatch.js'
 import { groupItems, groupTotals, applyCardPayments, cardForItem, isUnpaid } from '@/utils/budgetGroups'
 import { useApp } from '@/context/AppContext'
 import { formatCurrencySmart as fmt } from '@/utils/currencyFormatter'
@@ -53,6 +56,11 @@ export default function BudgetPage() {
   const { accounts: allAccounts } = useBankAccounts()
   const { activeCurrency: cur }   = useApp()
   const accounts = allAccounts.filter(a => normCurrency(a.currency) === cur)
+  const navigate = useNavigate()
+  // Bank SMS money no rule could file yet — reviewed (mostly one tap) on Accounts.
+  const { transactions: bankTxns } = useBankTransactions()
+  const accountIds = new Set(accounts.map(a => a.id))
+  const toReview = bankTxns.filter(t => !t.matchedHistoryId && !t.dismissed && !isCardBill(t) && accountIds.has(t.accountId) && String(t.date || '').startsWith(monthKey)).length
 
   const { cards: allCards } = useCreditCards()
   const { transactions: allCardTxns } = useCardTransactions()
@@ -283,6 +291,19 @@ export default function BudgetPage() {
 
         {items.length > 0 && (
           <>
+            {toReview > 0 && (
+              <button
+                onClick={() => navigate('/trackers', { state: { tab: 'bank' } })}
+                className="w-full flex items-center gap-3 px-4 py-3 rounded-[16px] text-left border border-[var(--accent)] bg-[var(--accent-light)] active:scale-[0.99] transition-transform"
+              >
+                <Sparkles size={16} className="text-[var(--accent-text)] shrink-0" />
+                <span className="flex-1 text-sm text-[var(--text-1)]">
+                  <span className="font-semibold">{toReview} bank transaction{toReview !== 1 ? 's' : ''}</span> this month to sort into your budget
+                </span>
+                <ChevronRight size={16} className="text-[var(--accent-text)] shrink-0" />
+              </button>
+            )}
+
             {/* Mobile: show action list at top */}
             <RemainingToPay items={items} groups={groups} currency={cur} className="md:hidden" />
 
@@ -562,10 +583,12 @@ function PaidTick({ item, onMarkPaid }) {
   return (
     <button
       onClick={() => onMarkPaid([item.id])}
-      title={income ? 'Received as planned' : 'Paid as planned'}
-      className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold text-[var(--success)] bg-[var(--success-bg)] hover:brightness-95 active:scale-95 transition-all shrink-0"
+      title={income ? 'Received the planned amount' : 'Paid the planned amount'}
+      // An action, not a status: outlined accent, so it can't be mistaken for
+      // the green "Paid" pill a settled line shows.
+      className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold text-[var(--accent-text)] border border-[var(--accent)] bg-transparent hover:bg-[var(--accent-light)] active:scale-95 transition-all shrink-0"
     >
-      <Check size={11} strokeWidth={3} />{income ? 'Received' : 'Paid'}
+      <Check size={11} strokeWidth={3} />{income ? 'Mark received' : 'Mark paid'}
     </button>
   )
 }

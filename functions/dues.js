@@ -78,9 +78,10 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
   const push = (key, due, what, extra = {}) => res.push({ key: `${key}:${due}`, due, what, ...extra })
 
   for (const c of cards) {
+    // The bank's own bill SMS (dueDate) beats the usual due day.
     const day = Number(c.paymentDueDay)
-    if (!(day >= 1 && day <= 31)) continue
-    const due = nextOnDay(today, day)
+    const billDay = dayKey(c.dueDate)
+    const due = billDay && billDay >= today ? billDay : day >= 1 && day <= 31 ? nextOnDay(today, day) : null
     if (!upcoming(due, CARD_DAYS)) continue
     const txns = cardTxns.filter((t) => t.cardId === c.id)
     const amount = c.dueAmountMonth === due.slice(0, 7) && c.dueAmount != null

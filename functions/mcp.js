@@ -445,15 +445,45 @@ async function undo() {
 
 // ── read tools ───────────────────────────────────────────────────────────────
 
+const day = (v) => String(v || '').slice(0, 10)
+
+// Owned and rented flats with their cheques and (owned only) quarterly
+// maintenance fees, which live in subcollections the model can't guess.
+async function properties() {
+  const sub = async (ref, name) => (await ref.collection(name).get()).docs.map((d) => d.data())
+  const cheques = (list) => list
+    .map((c) => ({ amount: Number(c.amount) || 0, dueDate: day(c.dueDate), status: c.status || 'pending' }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  const [owned, rented] = await Promise.all(['property_owned', 'property_rented'].map(async (name) =>
+    Promise.all((await db().collection(name).get()).docs.map(async (d) => {
+      const p = d.data()
+      const [chq, fees] = await Promise.all([sub(d.ref, 'cheques'), name === 'property_owned' ? sub(d.ref, 'maintenance_fees') : []])
+      return {
+        name: [p.buildingName, p.roomNumber].filter(Boolean).join(' '), currency: cur(p.currency),
+        ...(name === 'property_owned'
+          ? { tenant: p.tenantName || '', loanEMI: Number(p.loanEMI) || 0, loanBalance: Number(p.loanBalance) || 0 }
+          : { landlord: p.landlordName || '' }),
+        annualRent: Number(p.annualRent) || 0, contractEnd: day(p.contractEndDate),
+        cheques: cheques(chq),
+        ...(name === 'property_owned' ? {
+          maintenanceFees: fees
+            .map((f) => ({ year: Number(f.year) || 0, quarter: f.quarter || 'Q1', amount: Number(f.amount) || 0, status: f.status || 'pending', datePaid: day(f.datePaid) }))
+            .sort((a, b) => a.year - b.year || a.quarter.localeCompare(b.quarter)),
+        } : {}),
+      }
+    }))))
+  return { owned, rented }
+}
+
 async function snapshot() {
   const today = todayDubai()
   const month = today.slice(0, 7)
-  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr, groups, txns] = await Promise.all([
+  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr, groups, txns, props] = await Promise.all([
     all('bank_accounts'), all('credit_cards'), all('emi_tracker'), all('contacts'),
     openLoans('lending'), openLoans('borrowing'),
     db().collection('budgets').doc(budgetDocId(month, 'AED')).get(),
     db().collection('budgets').doc(budgetDocId(month, 'INR')).get(),
-    groupsOf(), all('credit_card_transactions'),
+    groupsOf(), all('credit_card_transactions'), properties(),
   ])
   const loan = (l) => ({ id: l.id, person: l.name, amount: l.amount, remaining: l.remaining, currency: cur(l.currency), date: l.date, dueDate: l.agreedDueDate || '' })
   const groupName = new Map(groups.map((g) => [g.id, g.name]))
@@ -473,6 +503,7 @@ async function snapshot() {
     openBorrowing: borrowing.map(loan),
     budgetGroups: groups.map((g) => ({ name: g.name, fixed: !!g.fixed })),
     budget: { AED: budget(aed, 'AED'), INR: budget(inr, 'INR') },
+    properties: props,
   }
 }
 
@@ -497,7 +528,7 @@ async function query({ path, where = [], orderBy, desc, limit = 50 }) {
 const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are fully separate worlds.
 - The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, in simple friendly everyday words, like a helpful friend: a brief natural confirmation per entry, no IDs, field names or jargon. Show money as "AED 1,250" or "₹10,000".
 - Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
-- Call get_snapshot once at the start of a conversation to learn people, budget categories and accounts.
+- Call get_snapshot once at the start of a conversation to learn people, budget categories, accounts and properties (owned flats: tenant rent cheques and quarterly maintenance fees, paid or pending; rented: rent cheques).
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
 - Budget conventions: Net = cash flow (income − expenses), Remaining = planned − actual, Budget Spent = expenses only.
 - Budget: record (expense/income) ADDS new spending to a line. To set a planned amount, correct an actual to an exact figure, mark lines "paid as planned", or start a month from the template, use budget. Credit-card bill lines (actualFrom in get_snapshot) fill from card payments by themselves.
@@ -512,7 +543,7 @@ const TOOLS = [
   },
   {
     name: 'query',
-    description: 'Read any Firestore collection or document for details get_snapshot lacks. Collections: budgets (doc ids "YYYY-MM" for AED, "YYYY-MM__INR" for INR; items[] of {category,type,planned,actual}), lending, borrowing (each with a repayments subcollection), bank_accounts, bank_transactions, bank_balance_history, credit_cards, credit_card_transactions, emi_tracker, transfers, contacts, property_owned, config. A path with an even number of segments reads one document.',
+    description: 'Read any Firestore collection or document for details get_snapshot lacks. Collections: budgets (doc ids "YYYY-MM" for AED, "YYYY-MM__INR" for INR; items[] of {category,type,planned,actual}), lending, borrowing (each with a repayments subcollection), bank_accounts, bank_transactions, bank_balance_history, credit_cards, credit_card_transactions, emi_tracker, transfers, contacts, property_owned (subcollections cheques, maintenance_fees {year,quarter,amount,status paid|pending,datePaid}), property_rented (subcollection cheques), config. A path with an even number of segments reads one document.',
     inputSchema: {
       type: 'object',
       properties: {
