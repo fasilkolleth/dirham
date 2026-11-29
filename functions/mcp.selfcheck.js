@@ -1,6 +1,6 @@
 // Runnable self-check: `node mcp.selfcheck.js`
 import assert from 'node:assert'
-import { pkceOk, cur, budgetDocId, todayDubai, matchName, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments } from './mcp.js'
+import { pkceOk, cur, budgetDocId, todayDubai, matchName, soundsLike, mergePeople, slimCard, slimEmis, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments } from './mcp.js'
 
 // PKCE: challenge cross-checked with `openssl dgst -sha256 -binary | base64url`.
 assert.ok(pkceOk('dBjftJeZ4CVP-mJ0kq0ZQfGr4qWxq8l79Dg6S-7TZJ0', 'GdQx9Xjv2YxrT0OjJnGxcum_Rf_pP7iZpmimhEHn_Ko'))
@@ -20,6 +20,50 @@ assert.strictEqual(matchName(people, 'anas').length, 1)
 assert.strictEqual(matchName(people, 'Rahul').length, 2) // same person, two loans
 assert.strictEqual(matchName(people, 'Rahul P').length, 0) // full name never loosens
 assert.strictEqual(matchName([{ name: 'Rahul Kumar' }, { name: 'Rahul Nair' }], 'rahul').length, 2) // caller rejects: 2 people
+
+// Misheard names: flagged against known people, different names are not.
+{
+  const known = ['Josmy', 'Shakeel', 'Thasneem', 'Vipin Roommate', 'Aslam', 'Arshad', 'Avinash', 'Siva Samsung', 'Sairam Samsung', 'Sajila', 'Kunhu', 'Geethu', 'Ajmal Jamal'].map((name) => ({ name }))
+  const like = (n) => soundsLike(known, n).map((p) => p.name)
+  assert.deepEqual(like('Josni'), ['Josmy'])
+  assert.deepEqual(like('Josmi'), ['Josmy'])
+  assert.deepEqual(like('Jasmi'), ['Josmy'])
+  assert.deepEqual(like('Shakil'), ['Shakeel'])
+  assert.deepEqual(like('Tasnim'), ['Thasneem'])
+  assert.deepEqual(like('Vipan'), ['Vipin Roommate'])
+  assert.deepEqual(like('Arshid'), ['Arshad'])
+  assert.deepEqual(like('Githu'), ['Geethu'])
+  for (const n of ['Rahul', 'Anas', 'Osama', 'Jobin', 'Siva Kumar', 'Ali', '']) assert.deepEqual(like(n), [], n)
+  // Known names never flag one another.
+  for (const { name } of known) assert.deepEqual(like(name), [name])
+
+  // People include loan-only names (settled too), once each, with a renamed contact's current name.
+  assert.deepEqual(
+    mergePeople(
+      [{ id: 'c1', name: 'Sajila' }, { id: 'c2', name: 'Arshad' }],
+      [{ borrowerName: 'Josmy', contactId: '' }, { borrowerName: 'josmy ' }, { borrowerName: 'Sajla', contactId: 'c1' },
+        { lenderName: 'Arshad', contactId: '' }, { lenderName: 'Old', contactId: 'gone' }, {}],
+    ),
+    [{ name: 'Sajila', contactId: 'c1' }, { name: 'Arshad', contactId: 'c2' }, { name: 'Josmy', contactId: '' }, { name: 'Old', contactId: 'gone' }],
+  )
+}
+
+// Snapshot shapes drop ids, timestamps, empty fields and ended EMIs.
+assert.deepEqual(
+  slimCard({ id: 'x', cardName: 'FAB', last4: '7208', creditLimit: 10000, currency: '', availableBalance: 7696.84, createdAt: 't', dueDate: '', minDue: null }),
+  { name: 'FAB', last4: '7208', currency: 'AED', limit: 10000, available: 7696.84 },
+)
+assert.deepEqual(
+  slimEmis([
+    { id: 'a', purpose: 'Car Loan', lender: 'DIB', monthlyAmount: 790, currency: 'AED', startDate: '2022-06-22', endDate: '2027-09-24', autoPay: true, accountId: 'acc', calendarEventId: 'c', payments: [{ month: '2026-05' }, { month: '2026-04' }] },
+    { purpose: 'iPhone', monthlyAmount: 391.58, endDate: '2026-09-22' },
+    { purpose: 'RD', monthlyAmount: 5000, currency: 'INR', autoPay: false, endDate: '2026-11-29' },
+  ], [{ id: 'acc', bankName: 'Emirates NBD Current' }], '2026-11-29'),
+  [
+    { name: 'Car Loan', lender: 'DIB', monthly: 790, currency: 'AED', start: '2022-06-22', end: '2027-09-24', autoPay: true, account: 'Emirates NBD Current' },
+    { name: 'RD', monthly: 5000, currency: 'INR', end: '2026-11-29' },
+  ],
+)
 
 // Budget: new category, then add to it, then undo both.
 let r = addToBudget([], { type: 'expense', category: 'Fuel', amount: 45, newId: 'f1' })

@@ -44,6 +44,45 @@ export const matchName = (rows, name) => {
   return rows.filter((r) => norm(r.name).split(' ')[0] === n)
 }
 
+// Letters voice typing tends to swap, folded together: Josni/Josmy, Shakil/Shakeel, Tasnim/Thasneem.
+const soundKey = (s) => norm(s).replace(/[^a-z]/g, '')
+  .replace(/ph/g, 'f').replace(/([a-z])h/g, (m, c) => ('aeiou'.includes(c) ? m : c))
+  .replace(/ee|ea|y/g, 'i').replace(/oo/g, 'u').replace(/m/g, 'n').replace(/w/g, 'v').replace(/z/g, 's')
+  .replace(/(.)\1+/g, '$1')
+
+// True when one insert, delete or swap of a letter (or none) turns a into b.
+const oneEditApart = (a, b) => {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)
+}
+
+// Known people whose name sounds like `name`. Loose on purpose: a hit only
+// makes Claude check the name before saving, it never changes one by itself.
+export const soundsLike = (rows, name) => {
+  const first = (s) => norm(s).split(' ')[0]
+  return rows.filter((r) => {
+    const whole = norm(name).includes(' ') && norm(r.name).includes(' ')
+    const [a, b] = (whole ? [name, r.name] : [first(name), first(r.name)]).map(soundKey)
+    if (!a || !b) return false
+    return Math.min(a.length, b.length) >= 4 ? oneEditApart(a, b) : a === b
+  })
+}
+
+// Everyone Nest knows: contacts, plus names that exist only on loans, settled
+// ones included (older loans were saved without a contact).
+export const mergePeople = (contacts, loans) => {
+  const ids = new Set(contacts.map((c) => c.id))
+  const people = new Map()
+  const add = (name, contactId) => {
+    if (norm(name) && !people.has(norm(name))) people.set(norm(name), { name: name.trim(), contactId })
+  }
+  contacts.forEach((c) => add(c.name, c.id))
+  loans.filter((l) => !ids.has(l.contactId)).forEach((l) => add(l.borrowerName || l.lenderName, l.contactId || ''))
+  return [...people.values()]
+}
+
 // Adds `amount` to the month's item for that category, or appends a new item.
 // Mirrors reconcileItemPosting in useBudget: an account-linked item's
 // postedAmount follows actual, and `posted` is how much that moved, so the
@@ -250,6 +289,11 @@ async function openLoans(kind) {
     .filter((l) => l.remaining > 0)
 }
 
+async function knownPeople() {
+  const [contacts, lending, borrowing] = await Promise.all([all('contacts'), all('lending'), all('borrowing')])
+  return mergePeople(contacts, [...lending, ...borrowing])
+}
+
 async function recomputeRepaid(loanRef) {
   const snap = await loanRef.collection('repayments').get()
   await loanRef.update({ totalRepaid: snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0) })
@@ -297,11 +341,16 @@ async function recordLoan(e, amount, date) {
   const f = LOANS[kind]
   const currency = cur(e.currency)
   const account = await findAccount(e.account, currency)
-  // Link to the existing contact so the app groups it with that person's other loans.
-  const contact = onePerson(matchName(await all('contacts'), e.person), e.person)[0]
-  const name = contact?.name || e.person.trim()
+  // Reuse the known name and contact so the app groups it with that person's other loans.
+  const people = await knownPeople()
+  const known = onePerson(matchName(people, e.person), e.person)[0]
+  const alike = known || e.newPerson === true ? [] : soundsLike(people, e.person)
+  if (alike.length) {
+    throw new Error(`NOT SAVED. Nobody is called "${e.person.trim()}", but it sounds like ${alike.map((p) => p.name).join(' or ')} (names are often misheard). Send only this entry again now: with the known name if it is most likely them, and tell the user which name you used; or with newPerson: true if the user clearly means someone new.`)
+  }
+  const name = known?.name || e.person.trim()
   const ref = await db().collection(kind).add({
-    contactId: contact?.id || '', [f.person]: name, [f.amount]: amount, [f.date]: date,
+    contactId: known?.contactId || '', [f.person]: name, [f.amount]: amount, [f.date]: date,
     reason: e.note || '', repaymentPlan: 'lump_sum', agreedDueDate: e.dueDate || '',
     notes: 'Added via Claude', accountId: account?.id || '', currency, createdAt: now(),
   })
@@ -475,11 +524,27 @@ async function properties() {
   return { owned, rented }
 }
 
+// Snapshot shapes: only what Claude reasons with (no ids, calendar ids or
+// timestamps), empty fields dropped. Full records stay readable via query.
+const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null))
+export const slimCard = (c) => filled({
+  name: c.cardName, last4: c.last4, currency: cur(c.currency), limit: c.creditLimit, available: c.availableBalance,
+  billAmount: c.dueAmount, billDue: c.dueDate, minDue: c.minDue, dueDay: c.paymentDueDay,
+})
+// ponytail: EMIs that ended before today are left out; query emi_tracker for them.
+export const slimEmis = (emis, accounts, today) => emis
+  .filter((e) => !e.endDate || String(e.endDate).slice(0, 10) >= today)
+  .map((e) => filled({
+    name: e.purpose, lender: e.lender, monthly: e.monthlyAmount, currency: cur(e.currency),
+    start: e.startDate, end: e.endDate, autoPay: e.autoPay || null,
+    account: accounts.find((a) => a.id === e.accountId)?.bankName,
+  }))
+
 async function snapshot() {
   const today = todayDubai()
   const month = today.slice(0, 7)
-  const [accounts, cards, emis, contacts, lending, borrowing, aed, inr, groups, txns, props] = await Promise.all([
-    all('bank_accounts'), all('credit_cards'), all('emi_tracker'), all('contacts'),
+  const [accounts, cards, emis, people, lending, borrowing, aed, inr, groups, txns, props] = await Promise.all([
+    all('bank_accounts'), all('credit_cards'), all('emi_tracker'), knownPeople(),
     openLoans('lending'), openLoans('borrowing'),
     db().collection('budgets').doc(budgetDocId(month, 'AED')).get(),
     db().collection('budgets').doc(budgetDocId(month, 'INR')).get(),
@@ -496,9 +561,9 @@ async function snapshot() {
   return {
     today, month,
     accounts: accounts.map((a) => ({ id: a.id, bank: a.bankName, type: a.accountType, currency: cur(a.currency), balance: a.balance, last4: String(a.accountNumber || '').slice(-4) || null })),
-    creditCards: cards,
-    emis,
-    people: contacts.map((c) => c.name),
+    creditCards: cards.map(slimCard),
+    emis: slimEmis(emis, accounts, today),
+    people: people.map((p) => p.name),
     openLending: lending.map(loan),
     openBorrowing: borrowing.map(loan),
     budgetGroups: groups.map((g) => ({ name: g.name, fixed: !!g.fixed })),
@@ -527,6 +592,7 @@ async function query({ path, where = [], orderBy, desc, limit = 50 }) {
 
 const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are fully separate worlds.
 - The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, in simple friendly everyday words, like a helpful friend: a brief natural confirmation per entry, no IDs, field names or jargon. Show money as "AED 1,250" or "₹10,000".
+- Names are often misheard by voice typing. If a name sounds like someone in people (get_snapshot), use that person's exact spelling (e.g. Rahool → Rahul) and say in your reply which name you used. Set newPerson only when the user clearly means someone new.
 - Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
 - Call get_snapshot once at the start of a conversation to learn people, budget categories, accounts and properties (owned flats: tenant rent cheques and quarterly maintenance fees, paid or pending; rented: rent cheques).
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
@@ -537,7 +603,7 @@ const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are f
 const TOOLS = [
   {
     name: 'get_snapshot',
-    description: 'Current state in one call: today, bank balances, credit cards, EMIs, known people, open lending/borrowing, budget groups, and this month\'s budget lines (AED and INR). Call once at the start of a conversation.',
+    description: 'Current state in one call: today, bank balances, credit cards, active EMIs, known people, open lending/borrowing, budget groups, and this month\'s budget lines (AED and INR). Call once at the start of a conversation.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -570,7 +636,8 @@ const TOOLS = [
             properties: {
               kind: { type: 'string', enum: ['gave', 'received', 'expense', 'income'] },
               amount: { type: 'number' },
-              person: { type: 'string', description: 'For gave/received, in English' },
+              person: { type: 'string', description: 'For gave/received, in English, spelled as in get_snapshot people when it sounds like one of them' },
+              newPerson: { type: 'boolean', description: 'true only when the user clearly means someone new whose name sounds like a known person' },
               category: { type: 'string', description: 'For expense/income, in English' },
               currency: { type: 'string', enum: ['AED', 'INR'], description: 'Omit for the default (AED, or the loan\'s own currency for a repayment)' },
               date: { type: 'string', description: 'YYYY-MM-DD, omit for today' },
