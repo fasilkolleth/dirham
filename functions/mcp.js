@@ -595,6 +595,7 @@ const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are f
 - Names are often misheard by voice typing. If a name sounds like someone in people (get_snapshot), use that person's exact spelling (e.g. Rahool → Rahul) and say in your reply which name you used. Set newPerson only when the user clearly means someone new.
 - Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
 - Call get_snapshot once at the start of a conversation to learn people, budget categories, accounts and properties (owned flats: tenant rent cheques and quarterly maintenance fees, paid or pending; rented: rent cheques).
+- get_snapshot is a summary: it lists only EMIs that are still running, and no payment history. For an ended EMI, past payments or any other detail, use query (e.g. emi_tracker, lending/<id>/repayments) before saying something isn't there.
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
 - Budget conventions: Net = cash flow (income − expenses), Remaining = planned − actual, Budget Spent = expenses only.
 - Budget: record (expense/income) ADDS new spending to a line. To set a planned amount, correct an actual to an exact figure, mark lines "paid as planned", or start a month from the template, use budget. Credit-card bill lines (actualFrom in get_snapshot) fill from card payments by themselves.
