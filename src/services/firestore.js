@@ -161,7 +161,7 @@ export const linkTransactionToLoan = async (txn, kind, loanId) => {
   const loanSnap = await getDoc(ref(isLending ? 'lending' : 'borrowing', loanId))
   const personName = isLending ? loanSnap.data()?.borrowerName : loanSnap.data()?.lenderName
 
-  await add(loanId, { amount: txn.amount, date: txn.date, note: 'From bank SMS', accountId: '' })
+  const rep = await add(loanId, { amount: txn.amount, date: txn.date, note: 'From bank SMS', accountId: '' })
   const snap = await list(loanId)
   const totalRepaid = snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0)
   await update(loanId, { totalRepaid })
@@ -171,7 +171,21 @@ export const linkTransactionToLoan = async (txn, kind, loanId) => {
   await updateDoc(ref('bank_transactions', txn.id), {
     dismissed: true,
     description: `Repayment ${isLending ? 'from' : 'to'} ${personName || 'someone'}`,
+    loanLink: { kind, loanId, repaymentId: rep.id, person: personName || '', prevDescription: txn.description || '' },
   })
+}
+
+// Reverses linkTransactionToLoan: removes that repayment, recounts the loan,
+// and puts the bank row back in Review as it was.
+export const unlinkTransactionFromLoan = async (txn) => {
+  const l = txn.loanLink || (await getDoc(ref('bank_transactions', txn.id))).data()?.loanLink // a toast's Undo has the pre-link row
+  if (!l) return
+  const isLending = l.kind === 'lending'
+  await (isLending ? deleteRepayment : deleteBorrowRepayment)(l.loanId, l.repaymentId)
+  const snap = await (isLending ? listRepayments : listBorrowRepayments)(l.loanId)
+  const totalRepaid = snap.docs.reduce((s, d) => s + (d.data().amount || 0), 0)
+  await (isLending ? updateLending : updateBorrowing)(l.loanId, { totalRepaid })
+  await updateDoc(ref('bank_transactions', txn.id), { dismissed: false, description: l.prevDescription, loanLink: deleteField() })
 }
 
 // A bank SMS transaction that IS a brand-new loan, not a repayment on an

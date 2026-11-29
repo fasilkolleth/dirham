@@ -57,6 +57,10 @@ assert.equal(suggestLoan(loans, tt(3000, '', 'credit'))?.id, 'jo')
 assert.equal(suggestLoan(loans, tt(700))?.id, 'ku')
 assert.equal(suggestLoan(loans, tt(200)), null)              // money out can't repay a lending
 assert.equal(suggestLoan(loans, tt(150, '', 'credit')), null)
+// Money that arrived before the loan was made can't be its repayment.
+const josmy = [{ id: 'j', kind: 'lending', name: 'Josmy', amount: 3000, remaining: 3000, date: '2026-11-24' }]
+assert.equal(suggestLoan(josmy, { ...tt(3000, '', 'credit'), date: '2026-11-01' }), null)
+assert.equal(suggestLoan(josmy, { ...tt(3000, '', 'credit'), date: '2026-11-24' })?.id, 'j')
 
 // Property: rent cheques in (owned), rent cheques out (rented), maintenance out.
 const prop = [

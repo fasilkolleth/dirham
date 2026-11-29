@@ -57,13 +57,16 @@ export function suggestCountedLine(items = [], txn) {
   return hits.length === 1 ? hits[0] : null
 }
 
-// loans: [{ id, kind: 'lending'|'borrowing', name, amount, remaining }].
+// loans: [{ id, kind: 'lending'|'borrowing', name, amount, remaining, date }].
 // Money in can only repay a lending; money out, a borrowing. Exact amounts
-// only — any amount could be a partial repayment of anything.
+// only — any amount could be a partial repayment of anything — and never a
+// loan made after the money moved (1 Nov money can't repay a 24 Nov loan).
 export function suggestLoan(loans = [], txn) {
   const kind = txn.direction === 'credit' ? 'lending' : 'borrowing'
   const a = num(txn.amount)
+  const day = String(txn.date || '').slice(0, 10)
   const hits = loans.filter((l) => l.kind === kind && num(l.remaining) > 0 &&
+    !(l.date && day && String(l.date).slice(0, 10) > day) &&
     (Math.abs(num(l.remaining) - a) < 0.01 || Math.abs(num(l.amount) - a) < 0.01))
   return hits.length === 1 ? hits[0] : null
 }

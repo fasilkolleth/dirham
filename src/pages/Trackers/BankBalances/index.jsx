@@ -51,7 +51,7 @@ export default function BankBalancesPage() {
 
   const { accounts: allAccounts, isLoading, addMutation, updateMutation, deleteMutation } = useBankAccounts()
   const { transfers: allTransfers, addMutation: addTransferMutation, deleteMutation: deleteTransferMutation } = useTransfers()
-  const { transactions: bankTxns, updateMutation: updateTxnMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, fileMutation, unfileMutation } = useBankTransactions()
+  const { transactions: bankTxns, updateMutation: updateTxnMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, fileMutation, unfileMutation, unlinkLoanMutation } = useBankTransactions()
   const { lendings } = useLending()
   const { borrowings } = useBorrowing()
   const [reviewTxn, setReviewTxn] = useState(null)
@@ -87,9 +87,9 @@ export default function BankBalancesPage() {
     .filter(i => !i.cardName) // card bills come from the card's own payments
   const openLoans = [
     ...lendings.filter(l => l.status !== 'settled' && normCurrency(l.currency) === activeCurrency)
-      .map(l => ({ id: l.id, kind: 'lending', name: l.borrowerName, amount: l.amountLent, remaining: l.balanceRemaining })),
+      .map(l => ({ id: l.id, kind: 'lending', name: l.borrowerName, amount: l.amountLent, remaining: l.balanceRemaining, date: l.dateLent ? toDateInput(l.dateLent) : '' })),
     ...borrowings.filter(b => b.status !== 'settled' && normCurrency(b.currency) === activeCurrency)
-      .map(b => ({ id: b.id, kind: 'borrowing', name: b.lenderName, amount: b.amountBorrowed, remaining: b.balanceRemaining })),
+      .map(b => ({ id: b.id, kind: 'borrowing', name: b.lenderName, amount: b.amountBorrowed, remaining: b.balanceRemaining, date: b.dateBorrowed ? toDateInput(b.dateBorrowed) : '' })),
   ]
   const suggestFor = (t) => {
     if (String(t.date || '').slice(0, 7) !== monthKey) return null
@@ -120,7 +120,18 @@ export default function BankBalancesPage() {
     try {
       if (sug.kind === 'counted') await fileMutation.mutateAsync({ txn: t, docId: budgetDocId, category: sug.category, remember: true, counted: true })
       else if (sug.kind === 'budget') await fileMutation.mutateAsync({ txn: t, docId: budgetDocId, category: sug.category, remember })
-      else await linkToLoanMutation.mutateAsync({ txn: t, kind: sug.kind, loanId: sug.loanId })
+      else {
+        // Amount alone can't prove who paid: always offer an immediate Undo.
+        await linkToLoanMutation.mutateAsync({ txn: t, kind: sug.kind, loanId: sug.loanId })
+        toast(tt => (
+          <span className="flex items-center gap-3 text-sm">
+            Recorded: {sug.label}
+            <button className="font-semibold text-[var(--accent-text)]"
+              onClick={() => { toast.dismiss(tt.id); unlinkLoanMutation.mutate(t) }}>Undo</button>
+          </span>
+        ), { icon: '✓', duration: 8000 })
+        return true
+      }
       toast.success(sug.kind === 'counted' ? `Got it · next time it goes to ${sug.category} automatically`
         : sug.kind === 'budget' ? `Added to ${sug.category}${remember ? ' · will do this automatically' : ''}` : 'Repayment recorded')
       return true
@@ -420,6 +431,7 @@ export default function BankBalancesPage() {
         dismissMutation={dismissMutation}
         linkToLoanMutation={linkToLoanMutation}
         unfileMutation={unfileMutation}
+        unlinkLoanMutation={unlinkLoanMutation}
         fileMutation={fileMutation}
         budgetDocId={budgetDocId}
         lineNames={budgetLines.map(l => l.category)}
@@ -459,7 +471,7 @@ export default function BankBalancesPage() {
 // title, or link it to a loan repayment (no account re-posting — the balance
 // is already true from the SMS, this only labels it). An unresolved one (no
 // match yet, not dismissed) additionally offers Dismiss / Add to Budget.
-function ReviewModal({ txn, onClose, updateMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, activeLendings = [], activeBorrowings = [], fileMutation, unfileMutation, budgetDocId, lineNames = [], suggestion, onAcceptSuggestion }) {
+function ReviewModal({ txn, onClose, updateMutation, dismissMutation, linkToLoanMutation, createLoanMutation, confirmDisbursementMutation, activeLendings = [], activeBorrowings = [], fileMutation, unfileMutation, unlinkLoanMutation, budgetDocId, lineNames = [], suggestion, onAcceptSuggestion }) {
   const { activeCurrency } = useApp()
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('')
@@ -567,6 +579,16 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, linkToLoan
     setSaving(false)
   }
 
+  const handleUnlink = async () => {
+    setSaving(true)
+    try {
+      await unlinkLoanMutation.mutateAsync(txn)
+      toast.success(`Removed the repayment from ${txn.loanLink.person || 'the loan'}`)
+      onClose()
+    } catch (err) { console.error(err); toast.error('Failed to undo') }
+    finally { setSaving(false) }
+  }
+
   const handleUnfile = async () => {
     setSaving(true)
     try {
@@ -586,6 +608,18 @@ function ReviewModal({ txn, onClose, updateMutation, dismissMutation, linkToLoan
             {isCredit ? '+' : '−'}{formatCurrency(txn.amount, activeCurrency)}
           </span>
         </div>
+
+        {txn.loanLink && (
+          <div className="flex items-center gap-3 rounded-[var(--radius-md)] bg-[var(--success-bg)] px-3 py-2.5">
+            <Check size={15} className="text-[var(--success)] shrink-0" />
+            <p className="flex-1 min-w-0 text-sm text-[var(--text-1)]">
+              Recorded as a repayment {txn.loanLink.kind === 'lending' ? 'from' : 'to'} <span className="font-semibold">{txn.loanLink.person || 'someone'}</span>
+            </p>
+            <button onClick={handleUnlink} disabled={saving} className="flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] shrink-0">
+              <Undo2 size={13} /> Undo
+            </button>
+          </div>
+        )}
 
         {txn.autoApplied && (
           <div className="flex items-center gap-3 rounded-[var(--radius-md)] bg-[var(--success-bg)] px-3 py-2.5">
