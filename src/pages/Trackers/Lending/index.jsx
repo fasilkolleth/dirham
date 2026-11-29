@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import {
-  Pencil, Trash2, HandCoins, Plus, Share2, X, Search,
+  Pencil, Trash2, HandCoins, Plus, History, Share2, X, Search,
   ChevronDown, ChevronUp, Check, Copy, CheckCircle2,
   Home, Zap, Utensils, Plane, Car, HeartPulse,
 } from 'lucide-react'
@@ -494,6 +494,7 @@ function PersonGroupCard({ group, activeCurrency, onAddRecord, onEditRecord, onD
                     lending={r}
                     onEdit={() => onEditRecord(r)}
                     onDelete={() => onDeleteRecord(r.id)}
+                    onRepay={() => onRepay(r.id)}
                     isSettled
                   />
                 ))}
@@ -572,16 +573,16 @@ function RecordRow({ lending, onEdit, onDelete, onRepay, isSettled = false }) {
 
           <div className="flex-1" />
 
-          {!isSettled && onRepay && (
+          {onRepay && (
             <button
               onClick={onRepay}
               className="p-1 rounded transition-colors"
               style={{ color: 'var(--text-3)' }}
               onMouseEnter={e => e.currentTarget.style.color = 'var(--accent-text)'}
               onMouseLeave={e => e.currentTarget.style.color = 'var(--text-3)'}
-              title="Record repayment"
+              title={isSettled ? 'Repayments' : 'Record repayment'}
             >
-              <Plus size={13} />
+              {isSettled ? <History size={13} /> : <Plus size={13} />}
             </button>
           )}
           <button
@@ -963,7 +964,7 @@ function ShareSlipModal({ group, activeCurrency, onClose }) {
 // ─── Repay Modal ──────────────────────────────────────────────────────────────
 
 function RepayModal({ lendingId, accounts = [], currency, defaultAccountId, form, setForm, onClose }) {
-  const { addMutation, repayments } = useRepayments(lendingId)
+  const { addMutation, deleteMutation, repayments } = useRepayments(lendingId)
   const [saving, setSaving] = useState(false)
   const [toAccountId, setToAccountId] = useState(defaultAccountId || (accounts.length === 1 ? accounts[0].id : ''))
 
@@ -976,6 +977,16 @@ function RepayModal({ lendingId, accounts = [], currency, defaultAccountId, form
       onClose()
     } catch (err) { console.error(err); toast.error('Failed') }
     finally { setSaving(false) }
+  }
+
+  // A wrong repayment (e.g. linked from the wrong bank SMS) comes off here;
+  // the loan's total is recounted and any balance posting reversed.
+  const handleDelete = async (r) => {
+    if (!window.confirm(`Delete the ${formatCurrency(r.amount, currency)} repayment of ${formatDate(r.date)}?`)) return
+    try {
+      await deleteMutation.mutateAsync(r.id)
+      toast.success('Repayment deleted')
+    } catch (err) { console.error(err); toast.error('Failed to delete') }
   }
 
   return (
@@ -999,9 +1010,15 @@ function RepayModal({ lendingId, accounts = [], currency, defaultAccountId, form
             <p className="section-label mb-2">Previous Repayments</p>
             <div className="space-y-1.5">
               {repayments.map(r => (
-                <div key={r.id} className="flex justify-between text-xs">
-                  <span style={{ color: 'var(--text-3)' }}>{formatDate(r.date)}</span>
+                <div key={r.id} className="flex items-center gap-2 text-xs">
+                  <span className="flex-1 min-w-0 truncate" style={{ color: 'var(--text-3)' }}>
+                    {formatDate(r.date)}{r.note || r.notes ? ` · ${r.note || r.notes}` : ''}
+                  </span>
                   <span className="font-semibold" style={{ color: 'var(--success)' }}>{formatCurrency(r.amount, currency)}</span>
+                  <button onClick={() => handleDelete(r)} disabled={deleteMutation.isPending} aria-label="Delete repayment"
+                    className="p-1.5 -mr-1 rounded text-[var(--text-3)] hover:text-[var(--danger)] transition-colors">
+                    <Trash2 size={13} />
+                  </button>
                 </div>
               ))}
             </div>
