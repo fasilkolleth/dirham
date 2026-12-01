@@ -83,10 +83,20 @@ assert.deepEqual(r3.done.sort(), ['card:c1:2026-12-03', 'lending:l1:2026-11-29',
 
 // Days later, Rahul still unpaid → one Overdue reminder; the EMI date passed → done.
 const later = '2026-12-06'
-const r4 = plan(openDues(paidData, later), r3.sent, later, Date.parse('2026-12-06T09:00:00+04:00'))
+// Next runs keep resending them (a run may have failed) for RESEND days.
+const r3b = plan(openDues(paidData, today), r3.sent, today, nineAm, r3.closed)
+assert.deepEqual(r3b.done.sort(), r3.done.sort())
+const day6 = '2026-12-03'
+assert.ok(plan(openDues(paidData, day6), r3.sent, day6, nineAm, r3.closed).done.includes('lending:l1:2026-11-29'))
+// Reopened (repayment deleted) → no longer sent as done.
+const reopened = plan(open, r3.sent, today, nineAm, r3.closed)
+assert.ok(!reopened.done.includes('lending:l1:2026-11-29'))
+
+const r4 = plan(openDues(paidData, later), r3.sent, later, Date.parse('2026-12-06T09:00:00+04:00'), r3.closed)
 assert.ok(r4.add.some((a) => a.title === '⏰ Overdue: Repay ₹10,000 to Rahul (was due 27 Nov)'))
 assert.ok(r4.add.some((a) => a.notes.endsWith('Ref: borrowing:b1:2026-11-27:overdue')))
 assert.ok(r4.done.includes('emi:e1:2026-12-05'))
+assert.ok(!r4.done.includes('lending:l1:2026-11-29'))          // RESEND days passed
 assert.ok(!r4.done.some((k) => k.endsWith(':overdue')))
 const r5 = plan(openDues(paidData, later), r4.sent, later)
 assert.ok(!r5.add.some((a) => a.title.includes('Rahul')))     // overdue nudge only once

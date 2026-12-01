@@ -8,7 +8,8 @@
 // config/dues_sent remembers which keys were handed out, so:
 //   - each due is added once;
 //   - once it stops being open (repaid, cleared, card paid, EMI date passed,
-//     due date changed, balance topped up) its ref comes back in `done`;
+//     due date changed, balance topped up) its ref comes back in `done`,
+//     every run for RESEND days (config/dues_sent.closed), in case a run fails;
 //   - a lending/borrowing/cheque still open after its date gets one extra
 //     "Overdue" reminder (same ref + ":overdue", completed together);
 //   - when the next 7 days' outgoings exceed a currency's bank balance, one
@@ -24,6 +25,7 @@ const DAYS = 30      // look-ahead for everything with a fixed date
 const CARD_DAYS = 7  // cards only once the statement amount is known
 const LOW_DAYS = 7   // low-balance window
 const BACK = 60      // how long an unpaid past due stays tracked
+const RESEND = 7     // days a settled ref keeps coming back in `done`, so a missed run catches up
 const TZ = '+04:00'  // Asia/Dubai, no DST
 
 const db = () => admin.firestore()
@@ -175,9 +177,10 @@ const notes = (d, ref) => [
   `Ref: ${ref}`,
 ].filter(Boolean).join('\n\n')
 
-// Pure: given the open items and what was already handed out, what to add,
-// what to mark done, and the new sent map ({ key: due }).
-export function plan(open, sent, today, nowMs = Date.now()) {
+// Pure: given the open items, what was already handed out and what closed
+// recently, what to add, what to mark done, and the new sent ({ key: due })
+// and closed ({ key: day it closed }) maps.
+export function plan(open, sent, today, nowMs = Date.now(), closed = {}) {
   const add = []
   const next = {}
   const openKeys = new Set(open.map((d) => d.key))
@@ -193,11 +196,14 @@ export function plan(open, sent, today, nowMs = Date.now()) {
     next[d.key] = d.due
     if (sent[`${d.key}:overdue`]) next[`${d.key}:overdue`] = d.due
   }
-  // Handed out before, not open now → done (unless it just aged out).
-  const done = Object.entries(sent)
-    .filter(([k, due]) => !k.endsWith(':overdue') && !openKeys.has(k) && due >= addDays(today, -BACK))
-    .map(([k]) => k)
-  return { add, done, sent: next }
+  // Handed out before, not open now → done (unless it just aged out), and
+  // again on later runs until RESEND days pass. Reopened ones stop.
+  const keep = Object.fromEntries(Object.entries(closed)
+    .filter(([k, day]) => !openKeys.has(k) && day > addDays(today, -RESEND)))
+  for (const [k, due] of Object.entries(sent)) {
+    if (!k.endsWith(':overdue') && !openKeys.has(k) && due >= addDays(today, -BACK)) keep[k] ??= today
+  }
+  return { add, done: Object.keys(keep), sent: next, closed: keep }
 }
 
 const withCheques = async (path) => Promise.all((await all(path)).map(async (p) => ({ ...p, cheques: await all(`${path}/${p.id}/cheques`) })))
@@ -217,9 +223,9 @@ export async function handleDuesHttp(req, res) {
 
   const sentRef = db().collection('config').doc('dues_sent')
   const out = await db().runTransaction(async (t) => {
-    const prev = req.query.all ? {} : (await t.get(sentRef)).data()?.keys || {}
-    const p = plan(open, prev, today)
-    t.set(sentRef, { keys: p.sent, lastRun: admin.firestore.FieldValue.serverTimestamp() })
+    const prev = req.query.all ? {} : (await t.get(sentRef)).data() || {}
+    const p = plan(open, prev.keys || {}, today, Date.now(), prev.closed || {})
+    t.set(sentRef, { keys: p.sent, closed: p.closed, lastRun: admin.firestore.FieldValue.serverTimestamp() })
     return p
   })
 
