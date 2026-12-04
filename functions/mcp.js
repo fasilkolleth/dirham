@@ -32,6 +32,15 @@ export const pkceOk = (verifier, challenge) => !!verifier && !!challenge && sha2
 
 // ── Pure helpers (covered by mcp.selfcheck.js) ───────────────────────────────
 
+// An open loan as the snapshot shows it. `for` is the app's description field
+// (`reason`); notes only when the user wrote something there.
+export const slimLoan = (l) => ({
+  id: l.id, person: l.name, amount: l.amount, remaining: l.remaining, currency: cur(l.currency),
+  date: l.date, dueDate: l.agreedDueDate || '',
+  for: l.reason || undefined,
+  notes: l.notes && l.notes !== 'Added via Claude' ? l.notes : undefined,
+})
+
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim()
 // Same two-world rule as src/utils/currencies.js normCurrency.
 export const cur = (c) => (String(c || '').toUpperCase() === 'INR' ? 'INR' : 'AED')
@@ -555,7 +564,6 @@ async function snapshot() {
     db().collection('budgets').doc(budgetDocId(month, 'INR')).get(),
     groupsOf(), all('credit_card_transactions'), properties(),
   ])
-  const loan = (l) => ({ id: l.id, person: l.name, amount: l.amount, remaining: l.remaining, currency: cur(l.currency), date: l.date, dueDate: l.agreedDueDate || '' })
   const groupName = new Map(groups.map((g) => [g.id, g.name]))
   const budget = (snap, c) => applyCardPayments(snap.data()?.items || [], groups, cards.filter((k) => cur(k.currency) === c), txns, month)
     .map((i) => ({
@@ -569,8 +577,8 @@ async function snapshot() {
     creditCards: cards.map(slimCard),
     emis: slimEmis(emis, accounts, today),
     people: people.map((p) => p.name),
-    openLending: lending.map(loan),
-    openBorrowing: borrowing.map(loan),
+    openLending: lending.map(slimLoan),
+    openBorrowing: borrowing.map(slimLoan),
     budgetGroups: groups.map((g) => ({ name: g.name, fixed: !!g.fixed })),
     budget: { AED: budget(aed, 'AED'), INR: budget(inr, 'INR') },
     properties: props,
@@ -599,6 +607,7 @@ const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are f
 - The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, in simple friendly everyday words, like a helpful friend: a brief natural confirmation per entry, no IDs, field names or jargon. Show money as "AED 1,250" or "₹10,000".
 - Names are often misheard by voice typing. If a name sounds like someone in people (get_snapshot), use that person's exact spelling (e.g. Rahool → Rahul) and say in your reply which name you used. Set newPerson only when the user clearly means someone new.
 - Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
+- When asked what someone owes (or is owed), give the total, then each amount with what it was for and its due date. openLending/openBorrowing carry this in their "for" field.
 - Call get_snapshot once at the start of a conversation to learn people, budget categories, accounts and properties (owned flats: tenant rent cheques and quarterly maintenance fees, paid or pending; rented: rent cheques).
 - get_snapshot is a summary: it lists only EMIs that are still running, and no payment history. For an ended EMI, past payments or any other detail, use query (e.g. emi_tracker, lending/<id>/repayments) before saying something isn't there.
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
@@ -649,7 +658,7 @@ const TOOLS = [
               date: { type: 'string', description: 'YYYY-MM-DD, omit for today' },
               account: { type: 'string', description: 'Bank name or account id, only if the user named one' },
               dueDate: { type: 'string', description: 'YYYY-MM-DD, new loans only' },
-              note: { type: 'string' },
+              note: { type: 'string', description: 'What it was for, in English (e.g. "November rent"), whenever the user says' },
             },
             required: ['kind', 'amount'],
           },

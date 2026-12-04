@@ -1,6 +1,6 @@
 // Runnable self-check: `node mcp.selfcheck.js`
 import assert from 'node:assert'
-import { pkceOk, cur, budgetDocId, todayDubai, matchName, soundsLike, mergePeople, slimCard, slimEmis, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments, CALLBACKS, redirectBack } from './mcp.js'
+import { pkceOk, cur, budgetDocId, todayDubai, matchName, soundsLike, mergePeople, slimCard, slimEmis, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments, CALLBACKS, redirectBack, slimLoan } from './mcp.js'
 
 // PKCE: challenge cross-checked with `openssl dgst -sha256 -binary | base64url`.
 assert.ok(pkceOk('dBjftJeZ4CVP-mJ0kq0ZQfGr4qWxq8l79Dg6S-7TZJ0', 'GdQx9Xjv2YxrT0OjJnGxcum_Rf_pP7iZpmimhEHn_Ko'))
@@ -170,6 +170,14 @@ assert.strictEqual(u.items.length, 0)
   const url = new URL(redirectBack({ redirectUri, state: 's1', iss: 'https://nest.example' }, 'c1'))
   assert.equal(url.origin + url.pathname, redirectUri)
   assert.deepEqual(Object.fromEntries(url.searchParams), { code: 'c1', state: 's1', iss: 'https://nest.example' })
+}
+
+// Open loans keep their description; the automatic note is noise.
+{
+  const l = slimLoan({ id: 'a', name: 'Rahul', amount: 100, remaining: 100, date: '2026-11-27', reason: 'November rent', notes: 'Added via Claude' })
+  assert.equal(l.for, 'November rent')
+  assert.equal(l.notes, undefined)
+  assert.equal(slimLoan({ notes: 'Total bill 690' }).notes, 'Total bill 690')
 }
 
 console.log('mcp self-check passed')
