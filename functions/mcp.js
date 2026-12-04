@@ -1,5 +1,5 @@
-// Claude connector: a remote MCP server (Streamable HTTP, JSON responses only)
-// plus the minimal OAuth 2.1 authorization server Claude needs to connect to it.
+// Claude / ChatGPT connector: a remote MCP server (Streamable HTTP, JSON responses only)
+// plus the minimal OAuth 2.1 authorization server they need to connect to it.
 // Served through Firebase Hosting rewrites (firebase.json) so the MCP endpoint,
 // the OAuth endpoints and the /.well-known metadata all share the app's domain.
 //
@@ -16,8 +16,13 @@ import { HttpsError } from 'firebase-functions/v2/https'
 const db = () => admin.firestore()
 const now = () => admin.firestore.FieldValue.serverTimestamp()
 
-// Hosted Claude apps (web, desktop, mobile) all use this callback.
-const CLAUDE_CALLBACKS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback']
+// Hosted Claude apps (web, desktop, mobile) and ChatGPT. ChatGPT uses its fixed
+// address only because we send `iss` back (RFC 9207, see redirectBack).
+export const CALLBACKS = [
+  'https://claude.ai/api/mcp/auth_callback',
+  'https://claude.com/api/mcp/auth_callback',
+  'https://chatgpt.com/connector_platform_oauth_redirect',
+]
 // Never readable through the query tool: OAuth state, tokens, the FCM token.
 const HIDDEN = new Set(['user_calendar', 'mcp_auth', 'mcp_codes', 'mcp_tokens'])
 
@@ -733,24 +738,30 @@ const consume = (ref) => db().runTransaction(async (t) => {
   return snap.data()
 })
 
+// Where the browser goes after Allow. `iss` must equal the metadata `issuer` exactly.
+export const redirectBack = ({ redirectUri, state, iss }, code) => {
+  const url = new URL(redirectUri)
+  url.searchParams.set('code', code)
+  if (state) url.searchParams.set('state', state)
+  if (iss) url.searchParams.set('iss', iss)
+  return url.toString()
+}
+
 // Called by approveClaudeConnect once the owner taps Allow on /connect-claude.
 export async function approveAuthRequest(reqId) {
   if (!reqId || reqId.includes('/')) throw new HttpsError('invalid-argument', 'Missing request')
   const r = await consume(db().collection('mcp_auth').doc(reqId))
   if (!r || r.expiresAt < Date.now()) {
-    throw new HttpsError('failed-precondition', 'This request expired. Click Connect in Claude again.')
+    throw new HttpsError('failed-precondition', 'This request expired. Click Connect in your AI app again.')
   }
   const code = randomToken()
   await db().collection('mcp_codes').doc(sha256(code)).set({
     redirectUri: r.redirectUri, codeChallenge: r.codeChallenge, expiresAt: Date.now() + 5 * 60e3,
   })
-  const url = new URL(r.redirectUri)
-  url.searchParams.set('code', code)
-  if (r.state) url.searchParams.set('state', r.state)
-  return { redirect: url.toString() }
+  return { redirect: redirectBack(r, code) }
 }
 
-// Firebase Hosting forwards the public host; that's the URL Claude was given.
+// Firebase Hosting forwards the public host; that's the URL the AI app was given.
 const baseUrl = (req) => `https://${req.get('x-forwarded-host') || req.get('host')}`
 
 export async function handleMcpHttp(req, res) {
@@ -770,6 +781,7 @@ export async function handleMcpHttp(req, res) {
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
+      authorization_response_iss_parameter_supported: true,
       token_endpoint_auth_methods_supported: ['none'],
     })
   }
@@ -791,14 +803,17 @@ export async function handleMcpHttp(req, res) {
   // ponytail: unauthenticated, so spam could pile up mcp_auth docs; add a TTL policy if that ever happens.
   if (p === '/mcp/authorize') {
     const q = req.query
-    if (!CLAUDE_CALLBACKS.includes(q.redirect_uri)) return res.status(400).send('Unknown redirect_uri')
+    if (!CALLBACKS.includes(q.redirect_uri)) {
+      console.warn('mcp: unknown redirect_uri', String(q.redirect_uri).slice(0, 200))
+      return res.status(400).send('Unknown redirect_uri')
+    }
     if (q.response_type !== 'code' || q.code_challenge_method !== 'S256' || !q.code_challenge) {
       return res.status(400).send('Expected response_type=code with an S256 code_challenge')
     }
     const reqRef = await db().collection('mcp_auth').add({
       // Short on purpose: an Allow link someone else started and sent you
       // goes stale before it's useful to them.
-      redirectUri: q.redirect_uri, codeChallenge: q.code_challenge, state: q.state || '', expiresAt: Date.now() + 3 * 60e3,
+      redirectUri: q.redirect_uri, codeChallenge: q.code_challenge, state: q.state || '', iss: base, expiresAt: Date.now() + 3 * 60e3,
     })
     return res.redirect(302, `${base}/connect-claude?req=${reqRef.id}`)
   }

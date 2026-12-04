@@ -1,6 +1,6 @@
 // Runnable self-check: `node mcp.selfcheck.js`
 import assert from 'node:assert'
-import { pkceOk, cur, budgetDocId, todayDubai, matchName, soundsLike, mergePeople, slimCard, slimEmis, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments } from './mcp.js'
+import { pkceOk, cur, budgetDocId, todayDubai, matchName, soundsLike, mergePeople, slimCard, slimEmis, addToBudget, undoBudget, changeBudget, revertBudget, findLine, applyCardPayments, CALLBACKS, redirectBack } from './mcp.js'
 
 // PKCE: challenge cross-checked with `openssl dgst -sha256 -binary | base64url`.
 assert.ok(pkceOk('dBjftJeZ4CVP-mJ0kq0ZQfGr4qWxq8l79Dg6S-7TZJ0', 'GdQx9Xjv2YxrT0OjJnGxcum_Rf_pP7iZpmimhEHn_Ko'))
@@ -161,6 +161,15 @@ assert.strictEqual(u.items.length, 0)
   assert.equal(back.items.find((i) => i.id === 'x').actual, 50)
   assert.equal(back.items.some((i) => i.category === 'Gym'), false)
   assert.deepEqual(back.posts, [{ accountId: 'dib', delta: 790, category: 'Car Loan - Dubai Islamic Bank', id: 'car' }])
+}
+
+// ChatGPT sign-in: its fixed callback is allowed, and gets our issuer back.
+{
+  const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect'
+  assert.ok(CALLBACKS.includes(redirectUri))
+  const url = new URL(redirectBack({ redirectUri, state: 's1', iss: 'https://nest.example' }, 'c1'))
+  assert.equal(url.origin + url.pathname, redirectUri)
+  assert.deepEqual(Object.fromEntries(url.searchParams), { code: 'c1', state: 's1', iss: 'https://nest.example' })
 }
 
 console.log('mcp self-check passed')

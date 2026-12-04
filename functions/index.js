@@ -469,7 +469,7 @@ export const dues = onRequest(handleDuesHttp)
 export const approveClaudeConnect = onCall(async ({ auth, data }) => {
   const allowed = process.env.ALLOWED_EMAIL
   if (!allowed || !auth?.token?.email_verified || auth.token.email !== allowed) {
-    throw new HttpsError('permission-denied', 'Only the app owner can connect Claude')
+    throw new HttpsError('permission-denied', 'Only the app owner can connect an AI app')
   }
   return approveAuthRequest(String(data?.req || ''))
 })
