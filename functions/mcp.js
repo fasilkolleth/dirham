@@ -460,11 +460,233 @@ async function budget({ currency, month, load_template: loadTemplate, changes = 
   return lines.join('\n')
 }
 
+// ── balance, transfer, property payments, loan edits, EMIs ───────────────────
+
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '')
+const money = (n) => Math.round((Number(n) || 0) * 100) / 100
+
+// By id, name, initials ("DIB") or last digits; any currency unless given.
+async function anyAccount(name, currency) {
+  const n = norm(name)
+  if (!n) throw new Error('account is required')
+  const list = (await all('bank_accounts')).filter((a) => !currency || cur(a.currency) === cur(currency))
+  const initials = (s) => norm(s).split(/[^a-z0-9]+/).filter(Boolean).map((w) => w[0]).join('')
+  let hits = list.filter((a) => a.id === name || norm(a.bankName) === n)
+  if (!hits.length) {
+    hits = list.filter((a) => norm(a.bankName).includes(n) || initials(a.bankName) === n
+      || (n.length >= 3 && String(a.accountNumber || '').endsWith(n)))
+  }
+  if (hits.length === 1) return hits[0]
+  throw new Error(hits.length
+    ? `"${name}" matches several accounts: ${hits.map((a) => a.bankName).join(', ')}`
+    : `No bank account matches "${name}". Accounts: ${list.map((a) => a.bankName).join(', ')}`)
+}
+
+// Same effect as editing the balance in the app (Bank Balances), history included.
+async function writeBalance(account, balance) {
+  await db().collection('bank_accounts').doc(account.id).update({ balance })
+  await db().collection('bank_balance_history').add({
+    accountId: account.id, accountName: account.bankName, oldBalance: Number(account.balance) || 0,
+    newBalance: balance, date: new Date().toISOString(), updatedAt: now(),
+  })
+}
+
+async function setBalance({ account, balance, currency }) {
+  const value = Number(balance)
+  if (balance === '' || balance == null || !Number.isFinite(value)) throw new Error('balance must be a number')
+  const a = await anyAccount(account, currency)
+  const old = Number(a.balance) || 0
+  if (old === value) return `${a.bankName} is already ${value} ${cur(a.currency)}.`
+  await writeBalance(a, value)
+  const line = `✓ ${a.bankName} balance: ${money(old)} → ${money(value)} ${cur(a.currency)}`
+  await pushUndo([line], [{ op: 'balance', accountId: a.id, old, new: value }])
+  return line
+}
+
+async function transfer({ from, to, amount, date, note }) {
+  const value = Number(amount)
+  if (!(value > 0)) throw new Error('amount must be a positive number')
+  const day = date || todayDubai()
+  if (!isDate(day)) throw new Error('date must be YYYY-MM-DD')
+  const src = await anyAccount(from)
+  const dst = await anyAccount(to)
+  if (src.id === dst.id) throw new Error('from and to are the same account')
+  if (cur(src.currency) !== cur(dst.currency)) throw new Error('both accounts must be in the same currency')
+  const ref = await db().collection('transfers').add({
+    fromAccountId: src.id, toAccountId: dst.id, fromName: src.bankName, toName: dst.bankName,
+    amount: value, note: note || '', date: day, createdAt: now(),
+  })
+  await adjust(src.id, -value, `Transfer to ${dst.bankName}`, 'transfer', ref.id)
+  await adjust(dst.id, value, `Transfer from ${src.bankName}`, 'transfer', ref.id)
+  const line = `✓ Transfer ${value} ${cur(src.currency)}: ${src.bankName} → ${dst.bankName}`
+  await pushUndo([line], [{ op: 'transfer', id: ref.id }])
+  // adjust() leaves numbered accounts to the bank's SMS, as the app does.
+  const waiting = [src, dst].filter((a) => a.accountNumber).map((a) => `${a.bankName} (still ${money(a.balance)})`)
+  return waiting.length
+    ? `${line}\nBalance NOT changed yet for: ${waiting.join(', ')}. It updates when the bank SMS arrives; if that account gets no SMS here, offer set_balance. Tell the user this.`
+    : line
+}
+
+const propName = (p) => [p.buildingName, p.roomNumber].filter(Boolean).join(' ') || p.name || 'property'
+
+async function findProperty(name) {
+  const lists = await Promise.all(['property_owned', 'property_rented'].map(async (c) =>
+    (await all(c)).map((p) => ({ ...p, collection: c, owned: c === 'property_owned', label: propName(p) }))))
+  const props = lists.flat()
+  const words = norm(name).split(' ').filter(Boolean)
+  const hits = words.length ? props.filter((p) => words.every((w) => norm(p.label).includes(w))) : props
+  if (hits.length === 1) return hits[0]
+  throw new Error(`${hits.length ? 'Several properties match' : `No property matches "${name}"`}: ${(hits.length ? hits : props).map((p) => p.label).join(', ')}`)
+}
+
+// Marks a rent cheque cleared or a maintenance fee paid, posting to the
+// account the way ChequeModal / the fee form do.
+async function propertyPayment({ kind, property, dueDate, quarter, year, account, date }) {
+  const fee = kind === 'maintenance'
+  if (!fee && kind !== 'cheque') throw new Error('kind must be "cheque" or "maintenance"')
+  const day = date || todayDubai()
+  if (!isDate(day)) throw new Error('date must be YYYY-MM-DD')
+  const p = await findProperty(property)
+  if (fee && !p.owned) throw new Error('maintenance fees are only on owned properties')
+  const sub = fee ? 'maintenance_fees' : 'cheques'
+  const col = db().collection(p.collection).doc(p.id).collection(sub)
+  const rows = (await col.get()).docs.map((d) => clean({ id: d.id, ...d.data() }))
+  const order = (x) => (fee ? `${x.year}-${x.quarter}` : String(x.dueDate || ''))
+  const pending = rows
+    .filter((x) => (x.status || 'pending') === 'pending')
+    .filter((x) => (fee
+      ? (!quarter || x.quarter === quarter) && (!year || Number(x.year) === Number(year))
+      : !dueDate || String(x.dueDate || '').slice(0, 10) === dueDate))
+    .sort((a, b) => order(a).localeCompare(order(b)))
+  const item = pending[0]
+  if (!item) throw new Error(`No pending ${fee ? 'maintenance fee' : 'cheque'} like that for ${p.label}`)
+
+  const a = account ? await anyAccount(account, p.currency) : null
+  const accountId = a?.id || item.accountId || ''
+  const amount = Number(item.amount) || 0
+  const sign = !fee && p.owned ? 1 : -1
+  const status = fee ? 'paid' : 'cleared'
+  const label = fee ? `Maintenance fee ${item.quarter} ${item.year}` : `Rent cheque #${item.chequeNumber || ''}`.trim()
+  const sourceType = fee ? 'maintenance_fee' : p.owned ? 'owned_cheque' : 'rented_cheque'
+  const before = {
+    status: item.status || 'pending', accountId: item.accountId || '', postedAccountId: item.postedAccountId || '',
+    postedAmount: Number(item.postedAmount) || 0, ...(fee ? { datePaid: item.datePaid || '' } : {}),
+  }
+  await col.doc(item.id).update({ status, accountId, postedAccountId: accountId, postedAmount: accountId ? amount : 0, ...(fee ? { datePaid: day } : {}) })
+  await adjust(accountId, sign * amount, label, sourceType, item.id)
+
+  const when = fee ? `${item.quarter} ${item.year}` : `due ${String(item.dueDate || '').slice(0, 10)}`
+  const line = `✓ ${p.label}: ${fee ? 'maintenance fee' : 'rent cheque'} ${amount} ${cur(p.currency)} (${when}) marked ${status}`
+  await pushUndo([line], [{ op: 'property', collection: p.collection, propId: p.id, sub, itemId: item.id, status, before, delta: accountId ? sign * amount : 0, accountId, label, sourceType }])
+  const acc = accountId ? (await all('bank_accounts')).find((x) => x.id === accountId) : null
+  return [
+    line,
+    !acc ? 'No account was linked, so no bank balance changed.'
+      : acc.accountNumber ? `${acc.bankName}'s balance follows bank SMS, so it was not changed here.` : `Posted to ${acc.bankName}.`,
+    item.calendarEventId ? 'Its Google Calendar reminder is not removed from here.' : '',
+  ].filter(Boolean).join('\n')
+}
+
+async function editLoan({ person, kind, amount, match, all: every, dueDate, description }) {
+  if (!person?.trim()) throw new Error('person is required')
+  if (dueDate == null && description == null) throw new Error('give a new dueDate or description')
+  if (dueDate && !isDate(dueDate)) throw new Error('dueDate must be YYYY-MM-DD')
+  const kinds = kind ? [kind] : ['lending', 'borrowing']
+  if (kinds.some((k) => !LOANS[k])) throw new Error('kind must be "lending" or "borrowing"')
+  let loans = (await Promise.all(kinds.map(async (k) => (await openLoans(k)).map((l) => ({ ...l, kind: k }))))).flat()
+  loans = onePerson(matchName(loans, person), person)
+  if (amount != null) loans = loans.filter((l) => l.amount === Number(amount) || l.remaining === Number(amount))
+  if (match) loans = loans.filter((l) => norm(l.reason).includes(norm(match)))
+  if (!loans.length) throw new Error(`No open loan like that for "${person}"`)
+  if (loans.length > 1 && every !== true) {
+    throw new Error(`NOT CHANGED. ${loans[0].name} has several open loans: ${loans.map((l) => `${l.kind} ${l.remaining} (${l.reason || 'no description'}, due ${l.agreedDueDate || 'none'})`).join('; ')}. Ask which, or send all: true if the user means all of them.`)
+  }
+  const patch = { ...(dueDate != null ? { agreedDueDate: dueDate } : {}), ...(description != null ? { reason: description } : {}) }
+  const ops = [], lines = []
+  for (const l of loans) {
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, l[k] || '']))
+    await db().collection(l.kind).doc(l.id).update(patch)
+    ops.push({ op: 'loanEdit', kind: l.kind, id: l.id, before, after: patch })
+    lines.push(`✓ ${l.name} ${l.remaining} ${cur(l.currency)}:${dueDate != null ? ` due ${l.agreedDueDate || 'none'} → ${dueDate || 'none'}` : ''}${description != null ? ` description → ${description}` : ''}`)
+  }
+  await pushUndo(lines, ops)
+  const calendar = dueDate != null && loans.some((l) => l.calendarEventId) ? '\nThe Google Calendar reminder keeps the old date; tell the user.' : ''
+  return lines.join('\n') + calendar
+}
+
+// The app derives "closed" from endDate (useEMI), so closing means ending it
+// yesterday, and a new EMI needs an end date or it shows as closed.
+async function emi({ action, name, lender, monthly, startDate, endDate, total, account, currency }) {
+  if (!name?.trim()) throw new Error('name is required')
+  const today = todayDubai()
+  const running = (await all('emi_tracker')).filter((e) => e.endDate && String(e.endDate).slice(0, 10) >= today)
+  if (action === 'add') {
+    const value = Number(monthly)
+    if (!lender?.trim() || !(value > 0) || !isDate(startDate) || !isDate(endDate)) {
+      throw new Error('add needs lender, monthly, startDate and endDate (YYYY-MM-DD; startDate\'s day is the monthly due day). Ask the user for what is missing, do not guess.')
+    }
+    if (endDate < today) throw new Error('endDate is in the past')
+    if (running.some((e) => norm(e.purpose) === norm(name))) throw new Error(`A running EMI called "${name}" already exists`)
+    const a = account ? await anyAccount(account, currency) : null
+    const ref = await db().collection('emi_tracker').add({
+      lender: lender.trim(), purpose: name.trim(), startDate, endDate, monthlyAmount: value, totalAmount: Number(total) || 0,
+      notes: 'Added via Claude', currency: cur(currency || a?.currency), accountId: a?.id || '', createdAt: now(),
+    })
+    const line = `✓ New EMI ${name.trim()}: ${value} ${cur(currency || a?.currency)} on day ${+startDate.slice(8)} until ${endDate}${a ? `, paid from ${a.bankName}` : ''}`
+    await pushUndo([line], [{ op: 'emiAdd', id: ref.id }])
+    return line
+  }
+  if (action !== 'close') throw new Error('action must be "add" or "close"')
+  const words = norm(name).split(' ')
+  const hits = running.filter((e) => words.every((w) => norm(`${e.purpose} ${e.lender}`).includes(w)))
+  if (hits.length !== 1) {
+    throw new Error(`${hits.length ? 'Several running EMIs match' : `No running EMI matches "${name}"`}: ${(hits.length ? hits : running).map((e) => e.purpose).join(', ')}`)
+  }
+  const end = new Date(Date.parse(`${today}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10)
+  await db().collection('emi_tracker').doc(hits[0].id).update({ endDate: end })
+  const line = `✓ EMI ${hits[0].purpose} closed (end date ${String(hits[0].endDate).slice(0, 10)} → ${end})`
+  await pushUndo([line], [{ op: 'emiClose', id: hits[0].id, before: hits[0].endDate, after: end }])
+  return line
+}
+
 // Each branch first checks the record still exists: if it was already deleted
 // in the app, the app reversed its posting too, so reversing again would
 // move the bank balance twice.
 async function undoOp(op) {
-  if (op.op === 'loan') {
+  if (op.op === 'balance') {
+    const a = (await all('bank_accounts')).find((x) => x.id === op.accountId)
+    if (!a) return
+    if (Number(a.balance) !== op.new) throw new Error(`${a.bankName}'s balance changed since, set it again instead`)
+    await writeBalance(a, op.old)
+  } else if (op.op === 'transfer') {
+    const ref = db().collection('transfers').doc(op.id)
+    const t = (await ref.get()).data()
+    if (!t) return
+    await adjust(t.fromAccountId, t.amount, `Transfer to ${t.toName} reversed`, 'transfer', op.id)
+    await adjust(t.toAccountId, -t.amount, `Transfer from ${t.fromName} reversed`, 'transfer', op.id)
+    await ref.delete()
+  } else if (op.op === 'property') {
+    const ref = db().collection(op.collection).doc(op.propId).collection(op.sub).doc(op.itemId)
+    const x = (await ref.get()).data()
+    if (!x) return
+    if (x.status !== op.status) throw new Error('that payment was changed in the app since')
+    await ref.update(op.before)
+    await adjust(op.accountId, -op.delta, `${op.label} reversed`, op.sourceType, op.itemId)
+  } else if (op.op === 'loanEdit') {
+    const ref = db().collection(op.kind).doc(op.id)
+    const x = (await ref.get()).data()
+    if (!x) return
+    if (Object.entries(op.after).some(([k, v]) => x[k] !== v)) throw new Error('that loan was changed in the app since')
+    await ref.update(op.before)
+  } else if (op.op === 'emiAdd') {
+    await db().collection('emi_tracker').doc(op.id).delete()
+  } else if (op.op === 'emiClose') {
+    const ref = db().collection('emi_tracker').doc(op.id)
+    const x = (await ref.get()).data()
+    if (!x) return
+    if (x.endDate !== op.after) throw new Error('that EMI was changed in the app since')
+    await ref.update({ endDate: op.before })
+  } else if (op.op === 'loan') {
     const ref = db().collection(op.kind).doc(op.id)
     if (!(await ref.get()).exists) return
     if (!(await ref.collection('repayments').limit(1).get()).empty) {
@@ -606,13 +828,14 @@ async function query({ path, where = [], orderBy, desc, limit = 50 }) {
 const INSTRUCTIONS = `Nest is the user's personal finance app. AED and INR are fully separate worlds.
 - The user writes in English, Malayalam or Manglish. Save names and categories in English, matching existing ones from get_snapshot (transliterate Malayalam names, e.g. രാഹുൽ → Rahul). Reply in the user's language, in simple friendly everyday words, like a helpful friend: a brief natural confirmation per entry, no IDs, field names or jargon. Show money as "AED 1,250" or "₹10,000".
 - Names are often misheard by voice typing. If a name sounds like someone in people (get_snapshot), use that person's exact spelling (e.g. Rahool → Rahul) and say in your reply which name you used. Set newPerson only when the user clearly means someone new.
-- Never ask follow-up questions. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
+- Do not ask to confirm. Ask only when a tool says something is ambiguous or required details are missing. Defaults: currency AED unless rupees/₹/INR is mentioned; date today; no bank account unless the user names one.
 - When asked what someone owes (or is owed), give the total, then each amount with what it was for and its due date. openLending/openBorrowing carry this in their "for" field.
 - Call get_snapshot once at the start of a conversation to learn people, budget categories, accounts and properties (owned flats: tenant rent cheques and quarterly maintenance fees, paid or pending; rented: rent cheques).
 - get_snapshot is a summary: it lists only EMIs that are still running, and no payment history. For an ended EMI, past payments or any other detail, use query (e.g. emi_tracker, lending/<id>/repayments) before saying something isn't there.
 - Credit card and bank spending already arrive automatically from SMS; record them only if the user explicitly asks.
 - Budget conventions: Net = cash flow (income − expenses), Remaining = planned − actual, Budget Spent = expenses only.
 - Budget: record (expense/income) ADDS new spending to a line. To set a planned amount, correct an actual to an exact figure, mark lines "paid as planned", or start a month from the template, use budget. Credit-card bill lines (actualFrom in get_snapshot) fill from card payments by themselves.
+- Bank balance → set_balance; moving money between own accounts → transfer; rent cheque cleared or maintenance paid → property_payment; change a loan's date or description → edit_loan; add or close an EMI → emi.
 - "undo", "wrong", "cancel that" → call undo.`
 
 const TOOLS = [
@@ -697,14 +920,47 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: 'set_balance',
+    description: 'Set a bank account\'s current balance to an exact figure ("DIB balance is 4000"). It replaces the balance, it does not add to it.',
+    inputSchema: { type: 'object', properties: { account: { type: 'string', description: 'Account name as in get_snapshot' }, balance: { type: 'number' }, currency: { type: 'string', enum: ['AED', 'INR'] } }, required: ['account', 'balance'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'transfer',
+    description: 'Record money the user moved between two of their own accounts (same currency).',
+    inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string', description: 'YYYY-MM-DD, omit for today' }, note: { type: 'string' } }, required: ['from', 'to', 'amount'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'property_payment',
+    description: 'Mark a rent cheque cleared (received from a tenant, or paid to a landlord) or a maintenance fee paid. Takes the earliest pending one unless dueDate (cheque) or quarter/year (maintenance) says which.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['cheque', 'maintenance'] }, property: { type: 'string', description: 'Property name as in get_snapshot' }, dueDate: { type: 'string', description: 'YYYY-MM-DD of the cheque' }, quarter: { type: 'string', enum: ['Q1', 'Q2', 'Q3', 'Q4'] }, year: { type: 'number' }, account: { type: 'string', description: 'Only if the user named one' }, date: { type: 'string', description: 'Paid date, omit for today' } }, required: ['kind', 'property'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'edit_loan',
+    description: 'Change the due date or description of an open lending/borrowing. If the person has several, say which with amount or match, or all: true only when the user means all.',
+    inputSchema: { type: 'object', properties: { person: { type: 'string' }, kind: { type: 'string', enum: ['lending', 'borrowing'] }, amount: { type: 'number', description: 'Identifies which loan' }, match: { type: 'string', description: 'Words from its current description' }, all: { type: 'boolean' }, dueDate: { type: 'string', description: 'New due date YYYY-MM-DD' }, description: { type: 'string', description: 'New description, in English' } }, required: ['person'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'emi',
+    description: 'Add a new EMI / bank loan instalment, or close a running one. For add, never guess missing details: ask.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'close'] }, name: { type: 'string', description: 'e.g. "Car Loan"' }, lender: { type: 'string' }, monthly: { type: 'number' }, startDate: { type: 'string', description: 'YYYY-MM-DD; its day is the monthly due day' }, endDate: { type: 'string', description: 'YYYY-MM-DD' }, total: { type: 'number' }, account: { type: 'string', description: 'Account it is paid from' }, currency: { type: 'string', enum: ['AED', 'INR'] } }, required: ['action', 'name'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: 'undo',
-    description: 'Reverse the most recent record or budget call (all its entries). Call again to go further back.',
+    description: 'Reverse the most recent change made through this connector (all its entries). Call again to go further back.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
 ]
 
-const HANDLERS = { get_snapshot: snapshot, query, record, budget, undo }
+export const HANDLERS = {
+  get_snapshot: snapshot, query, record, budget, undo,
+  set_balance: setBalance, transfer, property_payment: propertyPayment, edit_loan: editLoan, emi,
+}
 
 async function rpc(msg) {
   if (!msg || msg.id === undefined) return null // notification: nothing to answer
