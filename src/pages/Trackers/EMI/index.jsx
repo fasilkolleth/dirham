@@ -11,6 +11,8 @@ import { Input, Textarea, Select } from '@/components/ui/Input'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { FAB } from '@/components/shared/FAB'
 import { BankLogo } from '@/components/shared/BankLogo'
+import { AccountPicker } from '@/components/shared/AccountPicker'
+import { useBankAccounts } from '@/hooks/useBankAccounts'
 import { useEMI } from '@/hooks/useEMI'
 import { useApp } from '@/context/AppContext'
 import { useCalendarSync } from '@/hooks/useCalendarSync'
@@ -22,7 +24,7 @@ import toast from 'react-hot-toast'
 
 const BLANK = {
   lender: '', purpose: '', startDate: '', endDate: '',
-  monthlyAmount: '', totalAmount: '', notes: '', currency: '',
+  monthlyAmount: '', totalAmount: '', notes: '', currency: '', accountId: '',
 }
 
 const fmt = (amount, currency) => formatCurrencySmart(amount, currency)
@@ -112,6 +114,7 @@ export default function EMIPage() {
       totalAmount: String(emi.totalAmount || ''),
       notes: emi.notes || '',
       currency: normCurrency(emi.currency),
+      accountId: emi.accountId || '',
     })
     setEditId(emi.id)
     setShowForm(true)
@@ -603,6 +606,8 @@ function BankPickerModal({ open, onClose, existingLenders, onSelect }) {
 // ─── EMI Form Modal ───────────────────────────────────────────────────────────
 
 function EMIFormModal({ open, onClose, editId, form, setForm, onSave, saving, activeCurrency, onChangeBank }) {
+  const { accounts: allAccounts } = useBankAccounts()
+  const accounts = allAccounts.filter(a => normCurrency(a.currency) === normCurrency(form.currency || activeCurrency))
   return (
     <Modal open={open} onClose={onClose} title={editId ? 'Edit EMI' : 'Add EMI'}>
       <div className="space-y-4">
@@ -660,9 +665,14 @@ function EMIFormModal({ open, onClose, editId, form, setForm, onSave, saving, ac
           />
         </div>
 
-        <Select label="Currency" value={form.currency || activeCurrency} onChange={e => setForm(f => ({ ...f, currency: e.target.value }))}>
+        <Select label="Currency" value={form.currency || activeCurrency} onChange={e => setForm(f => ({ ...f, currency: e.target.value, accountId: '' }))}>
           {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
         </Select>
+
+        {accounts.length > 0 && (
+          <AccountPicker label="Paid from account" hint="Used for the low-balance reminder. Nest doesn't deduct it."
+            accounts={accounts} value={form.accountId || ''} onChange={v => setForm(f => ({ ...f, accountId: v }))} />
+        )}
 
         <Textarea label="Notes" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} />
 

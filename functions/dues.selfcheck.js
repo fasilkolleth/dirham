@@ -34,7 +34,7 @@ const data = {
     { id: 'q1', chequeNumber: '12', amount: 5000, dueDate: '2026-12-15' },
     { id: 'q2', amount: 5000, dueDate: '2026-12-01', status: 'cleared' },
   ] }],
-  rented: [{ id: 'p2', name: 'Flat', cheques: [{ id: 'q3', amount: 3000, dueDate: '2026-12-02' }] }],
+  rented: [{ id: 'p2', name: 'Flat', cheques: [{ id: 'q3', amount: 3000, dueDate: '2026-12-02', accountId: 'a1' }] }],
 }
 
 const dues = openDues(data, today)
@@ -48,12 +48,30 @@ const billed = openDues({ cards: [{ id: 'b', cardName: 'FAB', paymentDueDay: 25,
 assert.deepEqual(billed.map((x) => [x.key, x.what]), [['card:b:2026-11-30', 'Pay FAB bill AED 1,440']])
 assert.equal(openDues({ cards: [{ id: 'b', cardName: 'FAB', paymentDueDay: 1, dueDate: '2026-10-26' }] }, today)[0].due, '2026-12-01')
 
-// Low balance: AED outgoings through 4 Dec = 3000 (cheque) + 400 (card) = 3400 vs 3000.
-const low = lowBalance(dues, [{ currency: 'AED', balance: 2000 }, { balance: 1000 }], today)
-assert.equal(low.length, 1)                                  // no INR accounts → no INR warning
-assert.equal(low[0].key, 'low:AED:2026-12-03')              // money runs out at the card bill
-assert.equal(low[0].what, '⚠️ Low AED balance: AED 3,400 due by 3 Dec, you have AED 3,000. Top up AED 400')
-assert.equal(lowBalance(dues, [{ balance: 5000 }], today).length, 0)
+// Low balance: per account, only EMIs and rent cheques paid from it.
+const low = lowBalance(dues, [{ id: 'a1', bankName: 'DIB', currency: 'AED', balance: 2000 }], today)
+assert.equal(low.length, 1)
+assert.equal(low[0].key, 'low:a1:2026-12-02')
+assert.equal(low[0].what, '⚠️ DIB: Rent cheque (Flat) AED 3,000 (2 Dec). Balance AED 2,000. Top up AED 1,000')
+assert.equal(lowBalance(dues, [{ id: 'a1', balance: 3000 }], today).length, 0)
+// Money elsewhere doesn't cover it; borrowing and card bills never count.
+const split = openDues({
+  emis: [
+    { id: 'm', purpose: 'Mortgage', monthlyAmount: 3627, startDate: '2024-06-05', accountId: 'dib' },
+    { id: 'n', purpose: 'No account', monthlyAmount: 900, startDate: '2024-06-05' },
+  ],
+  borrowing: [{ id: 'b', lenderName: 'Rahul', amountBorrowed: 4000, agreedDueDate: '2026-12-07' }],
+  cards: [{ id: 'c', cardName: 'FAB', paymentDueDay: 6, dueAmount: 500, dueAmountMonth: '2026-12' }],
+}, '2026-12-01')
+const banks = [{ id: 'dib', bankName: 'DIB', balance: 1.34 }, { id: 'nbd', bankName: 'NBD', balance: 9000 }]
+assert.deepEqual(lowBalance(split, banks, '2026-12-01').map((x) => x.what),
+  ['⚠️ DIB: Mortgage AED 3,627 (5 Dec). Balance AED 1. Top up AED 3,626'])
+// Not first added on the due date; one already handed out stays open (not done).
+const onDue = lowBalance(split.filter((x) => x.due >= '2026-12-05'), banks, '2026-12-05')
+assert.deepEqual(plan(onDue, {}, '2026-12-05').add, [])
+assert.deepEqual(plan(onDue, {}, '2026-12-05').sent, {})
+const kept = plan(onDue, { 'low:dib:2026-12-05': '2026-12-05' }, '2026-12-05')
+assert.deepEqual([kept.add, kept.done], [[], []])
 
 // First run: everything upcoming added once, overdue one gets the Overdue form.
 const open = [...dues, ...low]
@@ -79,7 +97,7 @@ const paidData = { ...data,
   cardTxns: [...data.cardTxns, { cardId: 'c1', type: 'payment', amount: 400, date: '2026-11-28' }] }
 const r3 = plan(openDues(paidData, today), r2.sent, today, nineAm)
 assert.deepEqual(r3.add, [])
-assert.deepEqual(r3.done.sort(), ['card:c1:2026-12-03', 'lending:l1:2026-11-29', 'low:AED:2026-12-03'])
+assert.deepEqual(r3.done.sort(), ['card:c1:2026-12-03', 'lending:l1:2026-11-29', 'low:a1:2026-12-02'])
 
 // Days later, Rahul still unpaid → one Overdue reminder; the EMI date passed → done.
 const later = '2026-12-06'

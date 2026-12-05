@@ -12,8 +12,9 @@
 //     every run for RESEND days (config/dues_sent.closed), in case a run fails;
 //   - a lending/borrowing/cheque still open after its date gets one extra
 //     "Overdue" reminder (same ref + ":overdue", completed together);
-//   - when the next 7 days' outgoings exceed a currency's bank balance, one
-//     "low balance" reminder, completed once the shortfall is gone.
+//   - when a bank account can't cover the next 7 days' loan EMIs and rent
+//     cheques paid from it, one "low balance" reminder for that account (never
+//     first added on the due date itself), completed once the shortfall is gone.
 //
 // Mirrors src/utils/alertCalculators.js (EMI due day = start date's day,
 // cheques skip cleared/bounced, loans open while amount − totalRepaid > 0)
@@ -71,7 +72,8 @@ const fmtDay = (key) => new Date(`${key}T00:00:00Z`).toLocaleDateString('en-GB',
 
 // Pure: every due that is open right now — upcoming within the look-ahead,
 // plus unpaid past ones (lending, borrowing, cheques) up to BACK days old.
-// `out` = money leaving a bank account, for the low-balance check.
+// `debit` = a loan EMI or rent cheque paid from a chosen bank account, for the
+// low-balance check. Personal borrowing and card bills deliberately have none.
 // `say` = what to tell Claude once it's settled.
 export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], borrowing = [], owned = [], rented = [] }, today) {
   const res = []
@@ -94,8 +96,7 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
     const paid = txns.filter((t) => t.type === 'payment' && dayKey(t.date) >= addDays(due, -25))
       .reduce((s, t) => s + (Number(t.amount) || 0), 0)
     if (amount > 0 && paid >= amount) continue
-    push(`card:${c.id}`, due, `Pay ${c.cardName} bill${amount > 0 ? ` ${money(amount, c.currency)}` : ''}`,
-      { out: amount, currency: cur(c.currency) })
+    push(`card:${c.id}`, due, `Pay ${c.cardName} bill${amount > 0 ? ` ${money(amount, c.currency)}` : ''}`)
   }
 
   // EMIs are auto-debited: open only until their date, never "overdue".
@@ -106,7 +107,7 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
     const end = dayKey(e.endDate)
     if (end && due > end) continue
     if (upcoming(due)) push(`emi:${e.id}`, due, `Pay ${e.purpose || 'EMI'} EMI ${money(e.monthlyAmount, e.currency)} (${e.lender || 'loan'})`,
-      { out: Number(e.monthlyAmount) || 0, currency: cur(e.currency) })
+      { debit: { accountId: e.accountId, amount: Number(e.monthlyAmount) || 0, currency: cur(e.currency), label: e.purpose || 'EMI' } })
   }
 
   // Remaining is derived, as in useLending/useBorrowing — not stored.
@@ -119,7 +120,7 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
   for (const b of borrowing) {
     const due = dayKey(b.agreedDueDate), rest = left(b.amountBorrowed, b), who = b.lenderName || 'someone'
     if (rest > 0 && tracked(due)) push(`borrowing:${b.id}`, due, `Repay ${money(rest, b.currency)} to ${who}`,
-      { overdue: true, say: `I repaid ${money(rest, b.currency)} to ${who}`, out: rest, currency: cur(b.currency) })
+      { overdue: true, say: `I repaid ${money(rest, b.currency)} to ${who}` })
   }
 
   const cheques = (props, mine) => {
@@ -130,7 +131,7 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
         if (!tracked(due)) continue
         const what = `cheque${q.chequeNumber ? ` #${q.chequeNumber}` : ''} ${money(q.amount, p.currency)} (${p.buildingName || p.name || 'property'})`
         push(`cheque:${p.id}:${q.id}`, due, mine ? `Deposit rent ${what}` : `Keep funds for ${what}`,
-          mine ? { overdue: true } : { overdue: true, out: Number(q.amount) || 0, currency: cur(p.currency) })
+          mine ? { overdue: true } : { overdue: true, debit: { accountId: q.accountId, amount: Number(q.amount) || 0, currency: cur(p.currency), label: `Rent cheque (${p.buildingName || p.name || 'property'})` } })
       }
     }
   }
@@ -140,22 +141,22 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
   return res.sort((a, b) => a.due.localeCompare(b.due))
 }
 
-// Pure: per currency with tracked bank accounts, the next LOW_DAYS days'
-// outgoings vs the total balance. One open item per shortfall, keyed by the
-// first due the money runs out on.
+// Pure: per bank account, the next LOW_DAYS days' EMIs and rent cheques paid
+// from it vs its balance. One open item per short account, keyed by the first
+// due the money runs out on.
 export function lowBalance(dues, accounts, today) {
   const res = []
-  for (const c of ['AED', 'INR']) {
-    const accs = accounts.filter((a) => cur(a.currency) === c)
-    if (!accs.length) continue
-    const balance = accs.reduce((s, a) => s + (Number(a.balance) || 0), 0)
-    const outs = dues.filter((d) => d.out > 0 && d.currency === c && d.due >= today && d.due <= addDays(today, LOW_DAYS))
+  for (const a of accounts) {
+    const outs = dues.filter((d) => d.debit?.accountId === a.id && d.debit.amount > 0 && d.debit.currency === cur(a.currency)
+      && d.due >= today && d.due <= addDays(today, LOW_DAYS))
+    const balance = Number(a.balance) || 0
     let run = 0, first = null
-    for (const d of outs) { run += d.out; if (!first && run > balance) first = d }
+    for (const d of outs) { run += d.debit.amount; if (!first && run > balance) first = d }
     if (!first) continue
+    const list = outs.map((d) => `${d.debit.label} ${money(d.debit.amount, a.currency)} (${fmtDay(d.due)})`).join(' + ')
     res.push({
-      key: `low:${c}:${first.due}`, due: first.due,
-      what: `⚠️ Low ${c} balance: ${money(run, c)} due by ${fmtDay(outs.at(-1).due)}, you have ${money(balance, c)}. Top up ${money(run - balance, c)}`,
+      key: `low:${a.id}:${first.due}`, due: first.due,
+      what: `⚠️ ${a.bankName || 'Bank account'}: ${list}. Balance ${money(balance, a.currency)}. Top up ${money(run - balance, a.currency)}`,
       soon: true,
     })
   }
@@ -185,6 +186,9 @@ export function plan(open, sent, today, nowMs = Date.now(), closed = {}) {
   const next = {}
   const openKeys = new Set(open.map((d) => d.key))
   for (const d of open) {
+    // On the due date the bank may already have taken it (and the balance been
+    // updated), which would count it twice: don't start a warning that day.
+    if (d.soon && d.due === today && !sent[d.key]) continue
     const past = d.due < today
     if (!past && !sent[d.key]) {
       add.push({ title: `${d.what} · ${fmtDay(d.due)}`, alert: d.soon ? soon(nowMs) : alertAt(d.due, nowMs), notes: notes(d, d.key) })
