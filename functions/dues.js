@@ -6,7 +6,7 @@
 //
 // Every reminder carries "Ref: <key>" in its notes (key = type:id:date).
 // config/dues_sent remembers which keys were handed out, so:
-//   - each due is added once;
+//   - each due is added once (EMIs only from EMI_DAYS before the date);
 //   - once it stops being open (repaid, cleared, card paid, EMI date passed,
 //     due date changed, balance topped up) its ref comes back in `done`,
 //     every run for RESEND days (config/dues_sent.closed), in case a run fails;
@@ -25,6 +25,7 @@ import admin from 'firebase-admin'
 const DAYS = 30      // look-ahead for everything with a fixed date
 const CARD_DAYS = 7  // cards only once the statement amount is known
 const LOW_DAYS = 7   // low-balance window
+const EMI_DAYS = 7   // EMI reminders are first sent this close to the date
 const BACK = 60      // how long an unpaid past due stays tracked
 const RESEND = 7     // days a settled ref keeps coming back in `done`, so a missed run catches up
 const TZ = '+04:00'  // Asia/Dubai, no DST
@@ -107,7 +108,7 @@ export function openDues({ cards = [], cardTxns = [], emis = [], lending = [], b
     const end = dayKey(e.endDate)
     if (end && due > end) continue
     if (upcoming(due)) push(`emi:${e.id}`, due, `Pay ${e.purpose || 'EMI'} EMI ${money(e.monthlyAmount, e.currency)} (${e.lender || 'loan'})`,
-      { debit: { accountId: e.accountId, amount: Number(e.monthlyAmount) || 0, currency: cur(e.currency), label: e.purpose || 'EMI' } })
+      { addFrom: addDays(due, -EMI_DAYS), debit: { accountId: e.accountId, amount: Number(e.monthlyAmount) || 0, currency: cur(e.currency), label: e.purpose || 'EMI' } })
   }
 
   // Remaining is derived, as in useLending/useBorrowing — not stored.
@@ -189,6 +190,8 @@ export function plan(open, sent, today, nowMs = Date.now(), closed = {}) {
     // On the due date the bank may already have taken it (and the balance been
     // updated), which would count it twice: don't start a warning that day.
     if (d.soon && d.due === today && !sent[d.key]) continue
+    // Too early to send. Still open, so one sent earlier isn't ticked off.
+    if (d.addFrom > today && !sent[d.key]) continue
     const past = d.due < today
     if (!past && !sent[d.key]) {
       add.push({ title: `${d.what} · ${fmtDay(d.due)}`, alert: d.soon ? soon(nowMs) : alertAt(d.due, nowMs), notes: notes(d, d.key) })

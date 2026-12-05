@@ -18,7 +18,7 @@ const data = {
     { cardId: 'c3', type: 'payment', amount: 50, date: '2026-11-25' },   // paid early → no reminder
   ],
   emis: [
-    { id: 'e1', purpose: 'Car', lender: 'ADCB', monthlyAmount: 1200, startDate: '2025-01-05' },
+    { id: 'e1', purpose: 'Car', lender: 'ADCB', monthlyAmount: 1200, startDate: '2025-01-04' },
     { id: 'e2', purpose: 'Old', startDate: '2024-01-05', endDate: '2026-11-30' }, // ended before 5 Dec
     { id: 'e3', purpose: 'Closed', status: 'closed', startDate: '2025-01-05' },
   ],
@@ -40,7 +40,7 @@ const data = {
 const dues = openDues(data, today)
 assert.deepEqual(dues.map((x) => x.key), [
   'lending:l4:2026-11-20', 'borrowing:b1:2026-11-27', 'lending:l1:2026-11-29', 'cheque:p2:q3:2026-12-02',
-  'card:c1:2026-12-03', 'emi:e1:2026-12-05', 'cheque:p1:q1:2026-12-15',
+  'card:c1:2026-12-03', 'emi:e1:2026-12-04', 'cheque:p1:q1:2026-12-15',
 ])
 
 // A bill SMS (dueDate + dueAmount) sets the exact day and amount; a past one falls back to the due day.
@@ -113,7 +113,7 @@ assert.ok(!reopened.done.includes('lending:l1:2026-11-29'))
 const r4 = plan(openDues(paidData, later), r3.sent, later, Date.parse('2026-12-06T09:00:00+04:00'), r3.closed)
 assert.ok(r4.add.some((a) => a.title === '⏰ Overdue: Repay ₹10,000 to Rahul (was due 27 Nov)'))
 assert.ok(r4.add.some((a) => a.notes.endsWith('Ref: borrowing:b1:2026-11-27:overdue')))
-assert.ok(r4.done.includes('emi:e1:2026-12-05'))
+assert.ok(r4.done.includes('emi:e1:2026-12-04'))
 assert.ok(!r4.done.includes('lending:l1:2026-11-29'))          // RESEND days passed
 assert.ok(!r4.done.some((k) => k.endsWith(':overdue')))
 const r5 = plan(openDues(paidData, later), r4.sent, later)
@@ -126,4 +126,14 @@ assert.equal(alertAt('2026-12-03', nineAm), '2026-12-02T09:00:00+04:00')
 assert.equal(alertAt('2026-11-28', nineAm + 60e3), '2026-11-28T09:00:00+04:00')
 assert.equal(alertAt('2026-11-27', nineAm + 60e3), '2026-11-27T05:03:00Z')
 assert.equal(dayKey('2026-01-02T22:00:00Z'), '2026-01-03')
+// EMIs are first sent 7 days ahead; one sent earlier is kept, not ticked off.
+const far = openDues({ emis: [{ id: 'm', purpose: 'Mortgage', monthlyAmount: 1, startDate: '2024-06-05' }] }, '2026-12-06')
+assert.equal(far[0].due, '2027-01-05')
+assert.deepEqual(plan(far, {}, '2026-12-06').add, [])
+assert.deepEqual(plan(far, {}, '2026-12-06').sent, {})
+const early = plan(far, { 'emi:m:2027-01-05': '2027-01-05' }, '2026-12-06')
+assert.deepEqual([early.add, early.done], [[], []])
+const near = openDues({ emis: [{ id: 'm', purpose: 'Mortgage', monthlyAmount: 1, startDate: '2024-06-05' }] }, '2026-12-29')
+assert.equal(plan(near, {}, '2026-12-29').add.length, 1)
+
 console.log('dues selfcheck ok')
